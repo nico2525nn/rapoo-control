@@ -178,3 +178,28 @@ Reading interrupt Input packets from the `Usage == 0x0002` (`COL05`) collection 
 | `0x08C8` | `24` B | **Y-DPI Table** | `mem[0x8C8 + i*2]` (`i=0..6`): `uint16` LE Y-DPI for stages 1..7; `mem[0x8D6]` = `stageCount - 1`. |
 | `0x0600`..`0x0637` | `56` B | **10 Physical Button Bindings (4B each)** | `0x0600`=Left (`key 0`), `0x0604`=Middle (`key 2`), `0x0608`=Right (`key 1`), `0x060C`=DPI+ (`key 5`), `0x0610`=DPI- (`key 6`), `0x0614`=Forward (`key 7`), `0x0618`=Back (`key 8`), `0x0624`=Wheel Up (`key 11`), `0x0628`=Wheel Down (`key 12`), `0x0634`=Bottom DIY (`key 13`).<br>4B action payloads: `[03 00 mask 00]` mouse click, `[03 00 01 01]` triple fire, `[08 00 03/05/06 00]` DPI cycle/+/-, `[09 00 01/03 00]` sniper/profile, `[0A 00 00/01 00]` receiver/polling switch, `[04 00 hi lo]` HID Consumer media, `[02 00 mod hidKey]` USB HID keyboard combo, `[FF FF FF FF]` wheel default, `[07 00 00 00]` disabled. |
 | `0xAD` / `0xD0` | — | **Factory Reset Command** | Gen-A: `[0xBA, Target, 0xAD, 0x52, 0x3D, 0...]`; Gen-B: `[0xBA, Target, 0xD0, 0...]`. |
+
+---
+
+## Other Rapoo mice (A HUB 1.0.19)
+
+`RapooDevice.dll` registers every device in code (name, wired/wireless PID, interface, usage, chip type), and
+`DeviceFactory::getDevice` maps each name to an implementation class. `uno/RapooControl/Device/Catalog.g.cs` is
+generated from that table plus the per-model layout files of A HUB and RapooGameDev.
+
+| Class | Mice | Differences from this document |
+| :--- | :--- | :--- |
+| `MouseForRealtek` | 4K / HSDM line, revisions A and B | None. Revision B (`0x44 2x` / `0x12 2x`) answers Gen-B. |
+| `MouseForNordic52` | VT9 Pro, VT9 Pro Mini, VT9 Air Lite, V300 Pro (`0x41xx` / `0x18xx`, 4K dongles `0x16xx`) | Same codecs and addresses; only the firmware query and profile storage differ. |
+| `MouseForNordic54` | VT0–VT9, MAX, Air, V2, MASTER (`0x46xx` / `0x14xx`, `0x4Bxx` / `0x1Bxx`) | See below. |
+| `MouseForTelink*`, `MouseForNearLink*`, `MouseForWCH`, `MouseForInternet*` | Office and internet-cafe mice | Not decoded; the app only recognises them. |
+
+`MouseForNordic54` (static analysis only):
+
+- Frames use report id `0x06` with 33-byte replies; opcodes are Gen-B.
+- Addresses are relative to the active onboard profile base `0x600 + 0x400·(n−1)`; profile 1 equals the fixed addresses above.
+- Polling rate writes byte 0 of `0x880` only.
+- Debounce bytes are stored raw from the steps `3, 4, 5, 8, 16, 24, 32` (no `+2`).
+- Shortcuts are `02 key mod key2`, or `0D key key2 key3` without modifiers; wheels are `0B/0C FF dir FF`.
+- DPI range by name: `MAX V2` / `MASTER V2` / `PRO V2` / `ACE` 10–60000 step 1; other `MAX` / `Air` / `V2` 10–45000 (step 10, 50 from 10050); the rest 50–26000.
+- The firmware query takes a one-byte record selector (`B3 00`); status notifications are report `0x07` (charge state at 7, percent at 8).

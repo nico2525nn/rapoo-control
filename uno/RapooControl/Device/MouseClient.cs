@@ -11,11 +11,18 @@ public abstract record Notification
     /// <summary>Wake, DPI, cable, or onboard profile change: the settings may have moved.</summary>
     public sealed record Wake : Notification;
 
-    public static Notification? Parse(ReadOnlySpan<byte> raw) => raw switch
+    /// <summary>Nordic54 uses report 0x06 for commands and 0x07 for status; the others 0xBB / 0xBD (and 0x06 for wake).</summary>
+    public static Notification? Parse(ReadOnlySpan<byte> raw, Family family) => family == Family.Nordic54 ? ParseNordic54(raw) : raw switch
     {
         [0xBB, _, _, var online, _, var charging, var percent, ..] =>
             new BatteryChanged(online != 0 ? new Battery(Math.Min((int)percent, 100), charging > 1) : null),
         [0xBD, 0x01, _, ..] or [0x06, ..] => new Wake(),
+        _ => null,
+    };
+
+    private static BatteryChanged? ParseNordic54(ReadOnlySpan<byte> raw) => raw switch
+    {
+        [0x07, _, _, _, _, _, _, var state, var percent, ..] => new BatteryChanged(new Battery(Math.Min((int)percent, 100), state > 1)),
         _ => null,
     };
 }
@@ -39,6 +46,7 @@ public sealed class MouseClient : IDisposable
     private Firmware? _firmware;
     private long _lastExchange;
     private volatile bool _closed;
+    private bool _vetted;
 
     private MouseClient(Endpoint endpoint, IHidDevice? command, IHidDevice? report, bool fast, Action<Notification> onNotification, Action<Exception> onReadFailed)
     {
@@ -62,11 +70,17 @@ public sealed class MouseClient : IDisposable
     public Opcodes Opcodes { get; private set; }
 
     /// <summary>Opens the best endpoint. Passive (0-TX) opens only the notification collection and can never send.</summary>
-    public static MouseClient Open(IHidProvider provider, bool passive, bool fast, Action<Notification> onNotification, Action<Exception> onReadFailed)
+    /// <remarks>
+    /// Unsupported models, and endpoints in <paramref name="rejected"/> (their settings did not decode), are never
+    /// opened; they are reported only when no supported mouse could be opened and nothing else went wrong.
+    /// </remarks>
+    public static MouseClient Open(IHidProvider provider, IReadOnlySet<string> rejected, bool passive, bool fast, Action<Notification> onNotification, Action<Exception> onReadFailed)
     {
         var endpoints = Endpoint.Match(provider.Enumerate(), out var ambiguous);
+        bool Refused(Endpoint e) => e.Model.Support == Support.Unsupported || rejected.Contains(e.Command.Key);
+        var unsupported = endpoints.Where(Refused).Select(e => new UnsupportedMouseException(e.Model)).FirstOrDefault();
         DeviceException? failure = null;
-        foreach (var endpoint in endpoints.Where(e => !passive || e.Report is not null))
+        foreach (var endpoint in endpoints.Where(e => !Refused(e) && (!passive || e.Report is not null)))
         {
             IHidDevice? command = null;
             try
@@ -80,7 +94,7 @@ public sealed class MouseClient : IDisposable
                 failure ??= ex;
             }
         }
-        throw failure ?? new DeviceException(ambiguous ? DeviceError.Ambiguous : DeviceError.NotFound);
+        throw failure ?? (ambiguous ? new DeviceException(DeviceError.Ambiguous) : unsupported) ?? new DeviceException(DeviceError.NotFound);
     }
 
     /// <summary>Notifications are optional unless they are all 0-TX has.</summary>
@@ -108,7 +122,7 @@ public sealed class MouseClient : IDisposable
         {
             try
             {
-                if (report.Read(TimeSpan.FromMilliseconds(500)) is { } packet && Notification.Parse(packet) is { } notification)
+                if (report.Read(TimeSpan.FromMilliseconds(500)) is { } packet && Notification.Parse(packet, Model.Spec.Family) is { } notification)
                 {
                     onNotification(notification);
                 }
@@ -132,7 +146,8 @@ public sealed class MouseClient : IDisposable
         for (var attempt = 0; ; attempt++)
         {
             var response = Exchange(Protocol.Command(Model, Opcodes.Battery), write: false);
-            if (response[0] == Protocol.StatusUnsupported)
+            // Only the Realtek line ships both command sets; the Nordic dialects are Gen-B only.
+            if (response[0] == Protocol.StatusUnsupported && Model.Spec.Family == Family.Realtek)
             {
                 var other = Exchange(Protocol.Command(Model, Opcodes.Alternate().Battery), write: false);
                 if (other[0] != Protocol.StatusUnsupported)
@@ -154,17 +169,25 @@ public sealed class MouseClient : IDisposable
     {
         var battery = ReadBattery() ?? throw new DeviceException(DeviceError.Asleep);
         _firmware ??= new Firmware(Version(Model.Target, Opcodes.Mouse), Model.Link == Link.Wireless ? Version(0xFF, Opcodes.Dongle) : null);
-        var (rate, dpi, sensor) = Protocol.DecodeSettings(ReadImage(), Opcodes);
-        return new Snapshot(generation, Model, Opcodes, battery, _firmware, rate, dpi, sensor, Protocol.DecodeButtons(ReadButtonTable()));
+        var image = ReadImage();
+        var buttons = ReadButtonTable();
+        if (Model.Support != Support.Verified && !(Protocol.IsPlausible(image, Model) && Protocol.IsPlausibleButtons(buttons, Model)))
+        {
+            // The decoded layout does not fit this mouse: never write blind.
+            throw new UnsupportedMouseException(Model);
+        }
+        _vetted = true;
+        var (rate, dpi, sensor) = Protocol.DecodeSettings(image, Model, Opcodes);
+        return new Snapshot(generation, Model, Opcodes, battery, _firmware, rate, dpi, sensor, Protocol.DecodeButtons(buttons, Model));
     }
 
     /// <summary>Re-reads only what <paramref name="changes"/> touched; everything else comes from <paramref name="before"/>.</summary>
     public Snapshot Reread(Snapshot before, Changes changes)
     {
         var (rate, dpi, sensor) = changes.TouchesSettings
-            ? Protocol.DecodeSettings(ReadImage(), Opcodes)
+            ? Protocol.DecodeSettings(ReadImage(), Model, Opcodes)
             : (before.PollingRateHz, before.Dpi, before.Sensor);
-        var buttons = changes.Buttons is null ? before.Buttons : Protocol.DecodeButtons(ReadButtonTable());
+        var buttons = changes.Buttons is null ? before.Buttons : Protocol.DecodeButtons(ReadButtonTable(), Model);
         return before with { PollingRateHz = rate, Dpi = dpi, Sensor = sensor, Buttons = buttons };
     }
 
@@ -173,7 +196,8 @@ public sealed class MouseClient : IDisposable
     {
         try
         {
-            var response = Exchange(Protocol.Frame(target, opcode, []), write: false);
+            // Nordic54 selects the version record with one byte; 0 is the main firmware.
+            var response = Exchange(Protocol.Frame(Model, target, opcode, Model.Spec.Family == Family.Nordic54 ? [0x00] : []), write: false);
             return response[0] == Protocol.StatusOk ? Protocol.ParseFirmware(response) : null;
         }
         catch (DeviceException)
@@ -222,6 +246,7 @@ public sealed class MouseClient : IDisposable
     /// </summary>
     public int Apply(Changes changes)
     {
+        EnsureVetted();
         changes.Validate(Model, Opcodes);
         var writes = new List<(int Address, byte[] Data, byte[] Current)>();
         if (changes.TouchesSettings)
@@ -232,19 +257,35 @@ public sealed class MouseClient : IDisposable
         }
         if (changes.Buttons is { } buttons)
         {
-            var current = Protocol.DecodeButtons(ReadButtonTable()).ToDictionary(m => m.Slot.Id, m => m.Action);
+            var current = Protocol.DecodeButtons(ReadButtonTable(), Model).ToDictionary(m => m.Slot.Id, m => m.Action);
             writes.AddRange(buttons
                 .OrderByDescending(m => m.Action.IsLeftClick)
-                .Select(m => ((int)m.Slot.Address, m.Action.ToArray(), current[m.Slot.Id].ToArray())));
+                .Select(m => ((int)m.Slot.Address, Protocol.ToWire(m.Action, Model).ToArray(), Protocol.ToWire(current[m.Slot.Id], Model).ToArray())));
         }
         return Write(writes);
     }
 
     public void FactoryReset()
     {
+        EnsureVetted();
         Exchange(Protocol.Command(Model, Opcodes.Reset, Opcodes.ResetMagic), write: true);
         Thread.Sleep(_fast ? 0 : 180); // let the MCU reload its flash defaults
     }
+
+    /// <summary>
+    /// Nothing is written to an unverified mouse until a full read of this session passed the plausibility check.
+    /// Without one, the read happens now: asleep stays asleep, and only a layout mismatch means unsupported.
+    /// </summary>
+    private void EnsureVetted()
+    {
+        if (Model.Support != Support.Verified && !_vetted)
+        {
+            ReadSnapshot(0);
+        }
+    }
+
+    /// <summary>Whether a full read of this session passed the plausibility check (always true in effect for verified mice).</summary>
+    public bool IsVetted => _vetted || Model.Support == Support.Verified;
 
     /// <summary>A failure after an applied block is <see cref="DeviceError.Partial"/>.</summary>
     private int Write(IEnumerable<(int Address, byte[] Data, byte[] Current)> blocks)
@@ -308,7 +349,7 @@ public sealed class MouseClient : IDisposable
             byte[] response;
             try
             {
-                response = Protocol.Normalize(device.GetInputReport(Protocol.ReportId, Protocol.PacketLength)).ToArray();
+                response = Protocol.Normalize(device.GetInputReport(Model.ReportId, Model.PacketLength), Model.ReportId).ToArray();
             }
             catch (DeviceException ex)
             {

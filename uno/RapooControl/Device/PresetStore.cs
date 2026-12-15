@@ -14,7 +14,8 @@ public sealed record Preset(
     int PollingHz,
     int ProtocolGen,
     Preset.SensorJson Sensor,
-    IReadOnlyList<Preset.ButtonJson>? Buttons)
+    IReadOnlyList<Preset.ButtonJson>? Buttons,
+    string? DebounceCodec = null)
 {
     public sealed record StageJson(int Index, int X, int Y);
 
@@ -39,19 +40,38 @@ public sealed record Preset(
                 : current.Stages[i])
             .ToArray());
 
-    public SensorConfig ToSensor(SensorConfig current) => new(
+    /// <summary>Presets before v1.8 come from a VT9 Pro 4K, whose debounce encoding follows the command generation.</summary>
+    private DebounceCodec SavedCodec => Enum.TryParse<DebounceCodec>(DebounceCodec, out var codec) ? codec
+        : ProtocolGen == 1 ? Device.DebounceCodec.HalfMsSteps : Device.DebounceCodec.MsPlusTwo;
+
+    /// <summary>Debounce values only carry over between mice that store them the same way; otherwise the current ones stay.</summary>
+    public SensorConfig ToSensor(Snapshot target)
+    {
+        var current = target.Sensor;
+        var sameDebounce = SavedCodec == target.Model.Debounce(target.Opcodes);
+        return ToSensor(current) with
+        {
+            PressDebounce = sameDebounce ? Sensor.PressDebounceStep ?? current.PressDebounce : current.PressDebounce,
+            ReleaseDebounce = sameDebounce ? Sensor.ReleaseDebounceStep ?? current.ReleaseDebounce : current.ReleaseDebounce,
+        };
+    }
+
+    private SensorConfig ToSensor(SensorConfig current) => new(
         Sensor.LiftOffLevel ?? current.LiftOff, Sensor.MotionSync ?? current.MotionSync,
         Sensor.PressDebounceStep ?? current.PressDebounce, Sensor.ReleaseDebounceStep ?? current.ReleaseDebounce,
         Sensor.SleepMinutes ?? current.SleepMinutes, Sensor.RippleControl ?? current.Ripple,
         Sensor.LinearCorrection ?? current.LinearCorrection, Sensor.SensorAngleDeg ?? current.AngleDeg,
         Sensor.GlassMode ?? current.GlassMode, Sensor.LedLowPowerMode is { } led ? led != 0 : current.LedLowPower);
 
-    /// <summary>Null when the preset has no button table.</summary>
-    public IReadOnlyList<ButtonMapping>? ToButtons() => Buttons is not { Count: > 0 } buttons ? null :
-        Protocol.Buttons.Select(slot => new ButtonMapping(slot,
-            buttons.FirstOrDefault(b => b.Slot.Id == slot.Id)?.Action.Raw is { Length: 4 } raw
-                ? ButtonAction.From(raw.Select(b => (byte)b).ToArray())
-                : throw new DeviceException(DeviceError.Invalid, $"button {slot.Id}"))).ToArray();
+    /// <summary>
+    /// Null when the preset has no button table. Maps onto the current mouse's buttons: a button the preset
+    /// does not list (a preset from another model) keeps its current action.
+    /// </summary>
+    public IReadOnlyList<ButtonMapping>? ToButtons(Snapshot current) => Buttons is not { Count: > 0 } buttons ? null :
+        current.Buttons.Select(mapping => buttons.FirstOrDefault(b => b.Slot.Id == mapping.Slot.Id) is not { } saved ? mapping :
+            saved.Action.Raw is { Length: 4 } raw
+                ? mapping with { Action = ButtonAction.From(raw.Select(b => (byte)b).ToArray()) }
+                : throw new DeviceException(DeviceError.Invalid, $"button {mapping.Slot.Id}")).ToArray();
 
     public static Preset From(Snapshot snapshot, string name, string? description, DateTimeOffset now)
     {
@@ -63,7 +83,8 @@ public sealed record Preset(
             snapshot.PollingRateHz, snapshot.Opcodes.Gen,
             new SensorJson(sensor.LiftOff, sensor.MotionSync, sensor.PressDebounce, sensor.ReleaseDebounce, sensor.SleepMinutes,
                 sensor.Ripple, sensor.LinearCorrection, sensor.AngleDeg, sensor.GlassMode, sensor.LedLowPower ? 1 : 0),
-            snapshot.Buttons.Select(b => new ButtonJson(new SlotJson(b.Slot.Id), new ActionJson([.. b.Action.ToArray().Select(x => (int)x)]))).ToArray());
+            snapshot.Buttons.Select(b => new ButtonJson(new SlotJson(b.Slot.Id), new ActionJson([.. b.Action.ToArray().Select(x => (int)x)]))).ToArray(),
+            snapshot.Model.Debounce(snapshot.Opcodes).ToString());
     }
 }
 

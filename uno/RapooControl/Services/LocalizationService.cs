@@ -37,8 +37,32 @@ public sealed class LocalizationService
         ["設定値が範囲外です。"] = "A setting is out of range.",
         ["デバイス通信エラー"] = "Device communication error",
         ["キー入力なし"] = "No key",
-        ["Rapoo VT9 Pro 4K (Rev B) (デモ)"] = "Rapoo VT9 Pro 4K (Rev B) (demo)",
-        ["概要"] = "Overview",
+        ["マウス未接続"] = "No mouse connected",
+        ["レポート"] = "Reporting",
+        ["XY 個別設定"] = "Separate X and Y",
+        ["横方向と縦方向で別の DPI を使います。"] = "Use a different DPI for horizontal and vertical movement.",
+        ["DPI は機種ごとの刻みで設定できます。"] = "DPI snaps to the step of your mouse.",
+        ["マウスが位置を PC に送る頻度です。"] = "How often the mouse reports its position to the PC.",
+        ["DPI ボタンで切り替える段階の数です。"] = "How many stages the DPI buttons cycle through.",
+        ["マウスを持ち上げたときに追跡を止める高さです。"] = "The height at which tracking stops when you lift the mouse.",
+        ["カーソルの移動方向を補正します（-30 〜 30 度）。"] = "Rotates the cursor direction (-30 to 30 degrees).",
+        ["ボタンを押したときのチャタリング防止時間です。"] = "Debounce time when a button is pressed.",
+        ["ボタンを離したときのチャタリング防止時間です。"] = "Debounce time when a button is released.",
+        ["操作がないときにマウスがスリープするまでの時間です。"] = "Idle time before the mouse goes to sleep.",
+        ["DPI、ポーリングレート、センサー、ボタンの設定をまとめて保存します。"] = "Saves DPI, polling rate, sensor, and button settings together.",
+        ["更新は公式ソフトで行います。その間このアプリはマウスを解放します。"] = "Updates run in the official software; this app releases the mouse meanwhile.",
+        ["マウスの代わりにシミュレーターに接続します。"] = "Connects to a simulator instead of the mouse.",
+        ["対応状況"] = "Support",
+        ["有線"] = "Wired",
+        ["無線"] = "Wireless",
+        ["動作確認済み"] = "Verified",
+        ["同一プロトコル"] = "Same protocol",
+        ["実験的サポート"] = "Experimental",
+        ["未対応"] = "Not supported",
+        [" (デモ)"] = " (demo)",
+        ["このマウスは公式ソフトの解析だけで対応しています。書き込みのたびに読み戻して確認します。"] = "Support for this mouse comes from analysing the official software only. Every write is read back to confirm it.",
+        ["このマウスは公式ソフトの解析だけで対応しています。書き込みのたびに読み戻して確認します。編集できるのはオンボードプロファイル 1 です。"] = "Support for this mouse comes from analysing the official software only. Every write is read back to confirm it. Only onboard profile 1 is edited.",
+        ["このマウスは認識できましたが、まだ設定の読み書きに対応していません。"] = "This mouse was recognised, but reading and writing its settings is not supported yet.",
         ["センサー"] = "Sensor",
         ["ボタン"] = "Buttons",
         ["プロファイル"] = "Profiles",
@@ -104,8 +128,6 @@ public sealed class LocalizationService
             "rapoo-bridge: could not parse the {0} response: {1}",
         ["サービスの初期化に失敗しました: {0}: {1}"] =
             "Service initialization failed: {0}: {1}",
-        ["DPI は 50 単位で設定できます。X と Y に異なる値を設定できます。"] =
-            "DPI can be set in steps of 50. X and Y can use different values.",
         ["DPI、センサー、ボタンなど、マウス本体の設定が工場出荷時の状態に戻ります。"] =
             "This restores the mouse's DPI, sensor, buttons, and other settings to factory defaults.",
         ["マウスを初期化しますか？"] = "Reset the mouse?",
@@ -189,7 +211,6 @@ public sealed class LocalizationService
         ["充電中"] = "Charging",
         ["{0}を変更"] = "Change {0}",
         ["ボタン {0}"] = "Button {0}",
-        ["Rapoo VT9 Pro 4K (デモ)"] = "Rapoo VT9 Pro 4K (Demo)",
         ["バッテリー"] = "Battery",
         ["未取得"] = "Not available",
         ["閉じたらトレイに格納"] = "Minimize to tray on close",
@@ -368,6 +389,12 @@ public sealed class LocalizationService
         {
             TranslateElement(root);
         }
+        if (root is Controls.SettingsCard card)
+        {
+            // The card's own Header/Description are translated above; its template only mirrors them.
+            Apply(card.Content as DependencyObject, visited, translate);
+            return;
+        }
         if (root is ContentControl { Content: DependencyObject content })
         {
             Apply(content, visited, translate);
@@ -423,6 +450,10 @@ public sealed class LocalizationService
         var state = _states.GetValue(element, _ => new ElementState());
         switch (element)
         {
+            case Controls.SettingsCard card:
+                card.Header = Source(ref state.Text, card.Header);
+                card.Description = Source(ref state.Placeholder, card.Description);
+                break;
             case TextBlock text:
                 text.Text = Source(ref state.Text, text.Text);
                 break;

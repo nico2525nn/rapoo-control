@@ -108,6 +108,9 @@ public partial class App : Application
         const int width = 1180;
         const int height = 800;
         window.Resize(new SizeInt32(width, height));
+        ApplyMinimumSize();
+        // Moving to a monitor with another scale resizes the window, so this keeps the limit in step.
+        MainWindow.SizeChanged += (_, _) => ApplyMinimumSize();
 #if WINDOWS
         var display = DisplayArea.GetFromWindowId(window.Id, DisplayAreaFallback.Nearest);
         if (display is not null)
@@ -118,6 +121,28 @@ public partial class App : Application
                 area.Y + Math.Max(0, (area.Height - height) / 2)));
         }
 #endif
+    }
+
+    /// <summary>The smallest window, in DIPs, at which the pane and every page still lay out without wrapping.</summary>
+    private const double MinimumWidth = 760;
+    private const double MinimumHeight = 560;
+
+    /// <summary>
+    /// The presenter takes raw pixels, so the limit follows the monitor's scale. On Windows the scale comes
+    /// from the window itself: the XamlRoot is not ready at first activation, and a 1.0 guess halves the limit at 125 %.
+    /// </summary>
+    private void ApplyMinimumSize()
+    {
+        if (MainWindow?.AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+#if WINDOWS
+            var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(MainWindow)) / 96.0;
+#else
+            var scale = MainWindow.Content?.XamlRoot?.RasterizationScale ?? 1;
+#endif
+            presenter.PreferredMinimumWidth = (int)Math.Ceiling(MinimumWidth * scale);
+            presenter.PreferredMinimumHeight = (int)Math.Ceiling(MinimumHeight * scale);
+        }
     }
 
     private static bool ShouldStartHidden()
@@ -163,5 +188,8 @@ public partial class App : Application
 #if WINDOWS
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
 #endif
 }

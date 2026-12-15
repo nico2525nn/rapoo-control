@@ -9,8 +9,15 @@ namespace RapooControl;
 
 public sealed partial class MainPage : Page
 {
+    /// <summary>Japanese source titles; LocalizationService translates them.</summary>
+    private static readonly Dictionary<string, string> Titles = new()
+    {
+        ["overview"] = "概要", ["dpi"] = "DPI", ["sensor"] = "センサー", ["buttons"] = "ボタン", ["profiles"] = "プロファイル", ["settings"] = "設定",
+    };
+
     private IConfigPageActions? _activeActions;
     private bool _runningAction;
+    private string _tag = "overview";
 
     public MainViewModel ViewModel => App.Instance.ViewModel;
 
@@ -19,6 +26,7 @@ public sealed partial class MainPage : Page
     public MainPage()
     {
         InitializeComponent();
+        LocalizationService.Instance.LanguageChanged += (_, _) => UpdateTitle();
         Loaded += (_, _) =>
         {
             LocalizationService.Instance.Apply(this);
@@ -39,8 +47,12 @@ public sealed partial class MainPage : Page
         }
     }
 
+    private void UpdateTitle() => PageTitle.Text = LocalizationService.Instance.T(Titles.GetValueOrDefault(_tag, "概要"));
+
     private void NavigateTo(string tag)
     {
+        _tag = tag;
+        UpdateTitle();
         var type = tag switch
         {
             "dpi" => typeof(DpiPage),
@@ -80,6 +92,8 @@ public sealed partial class MainPage : Page
 
     private void UpdateActionButtons()
     {
+        PageCommands.Visibility = _activeActions is null ? Visibility.Collapsed : Visibility.Visible;
+        ApplyButton.Visibility = _activeActions?.HasApply == false ? Visibility.Collapsed : Visibility.Visible;
         ReloadButton.IsEnabled = !_runningAction && _activeActions?.CanReload == true;
         ApplyButton.IsEnabled = !_runningAction && _activeActions?.CanApply == true;
     }

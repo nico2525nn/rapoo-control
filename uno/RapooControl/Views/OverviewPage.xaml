@@ -7,45 +7,48 @@
         <StackPanel Style="{StaticResource SettingsPageLayout}">
             <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="概要" />
 
-            <Border Style="{StaticResource CardBorderStyle}">
-                <StackPanel Style="{StaticResource SettingsSectionStyle}">
-                    <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="デバイス" />
-                    <Grid Style="{StaticResource SettingsRowStyle}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="モデル" />
-                        <TextBlock Grid.Column="1" Style="{StaticResource SettingsRowValueStyle}" Text="{x:Bind ViewModel.DeviceName, Mode=OneWay}" Tag="loc-skip" />
-                    </Grid>
-                    <Grid Style="{StaticResource SettingsRowStyle}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="ファームウェア" />
-                        <TextBlock Grid.Column="1" Style="{StaticResource SettingsRowValueStyle}" Text="{x:Bind ViewModel.FirmwareText, Mode=OneWay}" Tag="loc-skip" />
-                    </Grid>
-                    <Grid Style="{StaticResource SettingsRowStyle}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="バッテリー" />
-                        <TextBlock Grid.Column="1" Style="{StaticResource SettingsRowValueStyle}" Text="{x:Bind ViewModel.BatteryText, Mode=OneWay}" Tag="loc-skip" />
-                    </Grid>
-                </StackPanel>
-            </Border>
-
+            <TextBlock
+                Style="{StaticResource PageSubtitleStyle}"
+                Text="{x:Bind ViewModel.ConnectionMessage, Mode=OneWay}" Tag="loc-skip"
+                Visibility="{x:Bind ViewModel.HasConnectionMessage, Mode=OneWay}" />
             <TextBlock
                 Style="{StaticResource PageSubtitleStyle}"
                 Text="{x:Bind ViewModel.ErrorMessage, Mode=OneWay}" Tag="loc-skip"
                 Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}" />
 
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="デバイス" />
+            <!-- Read-only facts share one card, like Settings > System > About. -->
+            <Border Style="{StaticResource CardBorderStyle}">
+                <Grid ColumnSpacing="24" RowSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Text="モデル" />
+                    <TextBlock Grid.Column="1" IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.DeviceName, Mode=OneWay}" Tag="loc-skip" />
+                    <TextBlock Grid.Row="1" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Text="接続" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Bind ViewModel.LinkText, Mode=OneWay}" Tag="loc-skip" />
+                    <TextBlock Grid.Row="2" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Text="対応状況" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{x:Bind ViewModel.SupportText, Mode=OneWay}" Tag="loc-skip" />
+                    <TextBlock Grid.Row="3" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Text="ファームウェア" />
+                    <TextBlock Grid.Row="3" Grid.Column="1" IsTextSelectionEnabled="True" Text="{x:Bind ViewModel.FirmwareText, Mode=OneWay}" Tag="loc-skip" />
+                    <TextBlock Grid.Row="4" Style="{StaticResource MetricLabelStyle}" VerticalAlignment="Center" Text="バッテリー" />
+                    <TextBlock Grid.Row="4" Grid.Column="1" Text="{x:Bind ViewModel.BatteryText, Mode=OneWay}" Tag="loc-skip" />
+                </Grid>
+            </Border>
+
             <TextBlock
+                Margin="0,8,0,0"
                 Style="{StaticResource PageSubtitleStyle}"
-                Text="{x:Bind ViewModel.ConnectionMessage, Mode=OneWay}" Tag="loc-skip"
-                Visibility="{x:Bind ViewModel.HasConnectionMessage, Mode=OneWay}" />
+                Text="{x:Bind ViewModel.ExperimentalMessage, Mode=OneWay}" Tag="loc-skip"
+                Visibility="{x:Bind ViewModel.IsExperimental, Mode=OneWay}" />
         </StackPanel>
     </ScrollViewer>
 </Page>

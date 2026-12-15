@@ -1,7 +1,11 @@
 namespace RapooControl.Device;
 
 /// <summary>One HID collection on the Rapoo vendor interface (MI_01). Usage 0 means unknown (Linux hidraw).</summary>
-public sealed record HidInfo(string Path, ushort ProductId, ushort Usage, int InputLength, int OutputLength, string PhysicalId);
+public sealed record HidInfo(string Path, ushort ProductId, ushort Usage, int InputLength, int OutputLength, string PhysicalId)
+{
+    /// <summary>Identifies one attached device: a reused hidraw path with another mouse behind it is a different key.</summary>
+    public string Key => $"{Path}|{ProductId:X4}|{PhysicalId}";
+}
 
 public interface IHidDevice : IDisposable
 {
@@ -17,7 +21,7 @@ public interface IHidDevice : IDisposable
 
 public interface IHidProvider
 {
-    /// <summary>Lists only supported Rapoo PIDs on interface 1; the gaming interface MI_00 is never opened.</summary>
+    /// <summary>Lists catalog Rapoo PIDs (supported or only recognised) on interface 1; the gaming interface MI_00 is never opened.</summary>
     IReadOnlyList<HidInfo> Enumerate();
 
     IHidDevice Open(HidInfo info, bool write);
@@ -29,7 +33,8 @@ public sealed record Endpoint(Model Model, HidInfo Command, HidInfo? Report)
     private const ushort UsageCommand = 0x000E;
     private const ushort UsageReport = 0x0002;
 
-    public static bool IsSupported(ushort productId) => Model.All.Any(m => m.ProductId == productId);
+    /// <summary>Any catalog mouse, including families that are only recognised.</summary>
+    public static bool IsSupported(ushort productId) => Model.Find(productId) is not null;
 
     /// <summary>
     /// Groups collections by physical device, highest priority first (wired over dongle).
@@ -41,7 +46,8 @@ public sealed record Endpoint(Model Model, HidInfo Command, HidInfo? Report)
         ambiguous = false;
         foreach (var group in infos.GroupBy(i => (i.ProductId, i.PhysicalId)))
         {
-            var model = Model.All.First(m => m.ProductId == group.Key.ProductId);
+            var model = Model.Find(group.Key.ProductId)!;
+            var hint = model.ReportHint;
             var commands = group.Where(i => i.Usage is UsageCommand or 0).ToArray();
             if (commands.Length != 1)
             {
@@ -49,8 +55,9 @@ public sealed record Endpoint(Model Model, HidInfo Command, HidInfo? Report)
                 continue;
             }
             var report = group.Where(i => i.Usage is UsageReport or 0)
-                .OrderByDescending(i => i.Path.Contains(model.ReportCollection, StringComparison.OrdinalIgnoreCase))
-                .ThenByDescending(i => i.InputLength == model.ReportLength)
+                .OrderByDescending(i => i.Path.Contains(hint.Collection, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(i => i.InputLength == hint.Length)
+                .ThenByDescending(i => model.Spec.Family == Family.Nordic54 ? i.InputLength : 0)
                 .ThenBy(i => i.Path, StringComparer.Ordinal)
                 .FirstOrDefault();
             found.Add(new Endpoint(model, commands[0], report));

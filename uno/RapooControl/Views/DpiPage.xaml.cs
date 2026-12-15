@@ -61,6 +61,10 @@ public sealed partial class DpiPage : Page, IConfigPageActions
         {
             Feedback.Message = string.Empty;
         }
+        if (e.PropertyName == nameof(MainViewModel.CanConfigureDevice) && !ViewModel.Dpi.HasConfiguration && ViewModel.FreshSnapshot is { } fresh)
+        {
+            ViewModel.Dpi.Load(fresh); // a mouse that finishes connecting while the page is open fills it in
+        }
         if (e.PropertyName is nameof(DpiPageViewModel.IsDirty) or nameof(DpiPageViewModel.CanEdit) or nameof(MainViewModel.CanConfigureDevice))
         {
             ActionsChanged?.Invoke(this, EventArgs.Empty);

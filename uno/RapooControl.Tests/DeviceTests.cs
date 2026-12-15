@@ -13,6 +13,8 @@ internal static class ChangesSyntax
 [TestFixture]
 public sealed class ProtocolTests
 {
+    private static readonly Model Wireless = Model.Reference(Link.Wireless);
+
     // Read-only dump of the user's VT9 Pro 4K (0x1211) on RTX5050.
     private static readonly byte[] LiveLod = [0x02, 0x00, 0x01, 0x00];
     private static readonly byte[] LiveSensor = [0x08, 0x08, 0x0A, 0x03, 0x00, 0x00, 0x01, 0x00];
@@ -43,14 +45,14 @@ public sealed class ProtocolTests
     [Test]
     public void LiveDump_Decodes()
     {
-        var (rate, dpi, sensor) = Protocol.DecodeSettings(Image(LiveLod, LiveSensor), Opcodes.GenA);
+        var (rate, dpi, sensor) = Protocol.DecodeSettings(Image(LiveLod, LiveSensor), Wireless, Opcodes.GenA);
         Assert.Multiple(() =>
         {
             Assert.That(rate, Is.EqualTo(1000));
             Assert.That((dpi.StageCount, dpi.CurrentStage, dpi.Stages[5]), Is.EqualTo((4, 2, new DpiStage(6, 800, 800))));
             Assert.That(sensor, Is.EqualTo(new SensorConfig(1, false, 3, 3, 10, false, false, 0, false, true)));
         });
-        var types = Protocol.DecodeButtons(LiveButtons).ToDictionary(m => m.Slot.Id, m => m.Action.Type);
+        var types = Protocol.DecodeButtons(LiveButtons, Wireless).ToDictionary(m => m.Slot.Id, m => m.Action.Type);
         Assert.That(types, Is.EquivalentTo(new Dictionary<int, string>
         {
             [0] = "left_click", [1] = "right_click", [2] = "middle_click", [5] = "disabled", [6] = "disabled",
@@ -64,8 +66,8 @@ public sealed class ProtocolTests
         var sensorBytes = (byte[])LiveSensor.Clone();
         sensorBytes[7] = 0x5A; // unknown vendor byte
         var image = Image(LiveLod, sensorBytes);
-        var (_, dpi, sensor) = Protocol.DecodeSettings(image, Opcodes.GenA);
-        var model = Model.All[1];
+        var (_, dpi, sensor) = Protocol.DecodeSettings(image, Wireless, Opcodes.GenA);
+        var model = Wireless;
 
         var next = Protocol.EncodeSettings(image, new Changes(Sensor: sensor with { SleepMinutes = 30, Ripple = true }), model, Opcodes.GenA);
         Assert.That(next[0x40..0x48], Is.EqualTo(new byte[] { 0x08, 0x08, 30, 0x02, 0x00, 0x00, 0x01, 0x5A }));
@@ -78,7 +80,7 @@ public sealed class ProtocolTests
             Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(next.AsSpan(0x08)), Is.EqualTo(1250));
             Assert.That(next[0x10..0x16], Is.All.EqualTo(0xFF), "hidden sentinel slots must survive");
             Assert.That(next[0x50..0x56], Is.All.EqualTo(0xFF));
-            Assert.That(Protocol.DecodeSettings(next, Opcodes.GenA).Dpi, Is.EqualTo(desired.Normalized()));
+            Assert.That(Protocol.DecodeSettings(next, Wireless, Opcodes.GenA).Dpi, Is.EqualTo(desired.Normalized(Wireless.Spec.Dpi)));
         });
 
         Assert.Multiple(() =>
@@ -86,8 +88,8 @@ public sealed class ProtocolTests
             Assert.That(() => Protocol.EncodeSettings(image, new Changes(Sensor: sensor with { SleepMinutes = 0 }), model, Opcodes.GenA),
                 Throws.TypeOf<DeviceException>().With.Property(nameof(DeviceException.Error)).EqualTo(DeviceError.Invalid));
             Assert.That(() => Protocol.EncodeSettings(image, new Changes(Sensor: sensor with { PressDebounce = 7 }), model, Opcodes.GenA), Throws.TypeOf<DeviceException>());
-            Assert.That(() => new Changes(PollingRateHz: 4000).Validate(Model.All[0], Opcodes.GenA), Throws.TypeOf<DeviceException>(), "wired tops out at 1000 Hz");
-            Assert.That(Protocol.EncodeDebounce(32, Opcodes.GenB), Is.EqualTo(34));
+            Assert.That(() => new Changes(PollingRateHz: 4000).Validate(Model.Reference(Link.Wired), Opcodes.GenA), Throws.TypeOf<DeviceException>(), "wired tops out at 1000 Hz");
+            Assert.That(Protocol.EncodeDebounce(32, DebounceCodec.MsPlusTwo), Is.EqualTo(34));
         });
     }
 
@@ -95,8 +97,8 @@ public sealed class ProtocolTests
     public void EnablingAStage_WritesItsValueEvenIfTheSlotWasUnset()
     {
         var image = Image(LiveLod, LiveSensor);
-        var (_, dpi, _) = Protocol.DecodeSettings(image, Opcodes.GenA);
-        var next = Protocol.EncodeSettings(image, new Changes(Dpi: dpi with { StageCount = 5 }), Model.All[1], Opcodes.GenA);
+        var (_, dpi, _) = Protocol.DecodeSettings(image, Wireless, Opcodes.GenA);
+        var next = Protocol.EncodeSettings(image, new Changes(Dpi: dpi with { StageCount = 5 }), Wireless, Opcodes.GenA);
         Assert.Multiple(() =>
         {
             Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(next.AsSpan(0x08 + 8)), Is.EqualTo(800), "slot 5 was 0xFFFF");
@@ -111,10 +113,10 @@ public sealed class ProtocolTests
         var sensorBytes = (byte[])LiveSensor.Clone();
         sensorBytes[2] = 0; // sleep 0: out of range, but not ours to fix
         var image = Image(LiveLod, sensorBytes);
-        var (_, _, onMouse) = Protocol.DecodeSettings(image, Opcodes.GenA);
+        var (_, _, onMouse) = Protocol.DecodeSettings(image, Wireless, Opcodes.GenA);
         var pageLoaded = onMouse with { GlassMode = true }; // changed elsewhere after the page loaded... then reverted on the mouse
-        var next = Protocol.EncodeSettings(image, new Changes(Sensor: pageLoaded with { AngleDeg = 7 }, SensorBasis: pageLoaded), Model.All[1], Opcodes.GenA);
-        var written = Protocol.DecodeSettings(next, Opcodes.GenA).Sensor;
+        var next = Protocol.EncodeSettings(image, new Changes(Sensor: pageLoaded with { AngleDeg = 7 }, SensorBasis: pageLoaded), Wireless, Opcodes.GenA);
+        var written = Protocol.DecodeSettings(next, Wireless, Opcodes.GenA).Sensor;
         Assert.That(written, Is.EqualTo(onMouse with { AngleDeg = 7 }));
     }
 
@@ -129,11 +131,109 @@ public sealed class ProtocolTests
             Assert.That(new ButtonAction(0x05, 0x00, 0x02, 0x00).LabelJa, Is.EqualTo("オンボードマクロ #3"));
             Assert.That(Protocol.Actions.Select(a => a.Raw.Type), Is.EqualTo(Protocol.Actions.Select(a => a.Type)));
         });
-        var noLeft = Protocol.DefaultButtons.Select(m => m.Action.IsLeftClick ? m with { Action = ButtonAction.Of("back") } : m).ToArray();
-        Assert.That(() => Protocol.ValidateButtons(noLeft),
+        var noLeft = Protocol.DefaultButtons(Wireless).Select(m => m.Action.IsLeftClick ? m with { Action = ButtonAction.Of("back") } : m).ToArray();
+        Assert.That(() => Protocol.ValidateButtons(noLeft, Wireless),
             Throws.TypeOf<DeviceException>().With.Property(nameof(DeviceException.Error)).EqualTo(DeviceError.MissingLeftClick));
         var leftOnWheel = noLeft.Select(m => m.Slot.Id == 11 ? m with { Action = ButtonAction.Of("left_click") } : m).ToArray();
-        Assert.That(() => Protocol.ValidateButtons(leftOnWheel), Throws.TypeOf<DeviceException>(), "a wheel is not clickable");
+        Assert.That(() => Protocol.ValidateButtons(leftOnWheel, Wireless), Throws.TypeOf<DeviceException>(), "a wheel is not clickable");
+    }
+
+    [Test]
+    public void Catalog_ResolvesEveryPidOnceAndKeepsVerifiedLimits()
+    {
+        var pids = Catalog.Mice.SelectMany(m => new[] { m.WiredPid, m.WirelessPid }).Where(pid => pid != 0).ToArray();
+        Assert.Multiple(() =>
+        {
+            Assert.That(pids, Is.Unique, "a PID must name one mouse");
+            Assert.That(Catalog.Mice.All(m => m.ButtonIds.All(id => Protocol.Buttons.Any(s => s.Id == id))), "every button id has a known slot");
+            Assert.That(Catalog.Mice.All(m => m.ButtonIds.Contains(0)), "every mouse keeps a left button");
+            Assert.That(Model.Find(0x4411) is { Support: Support.Verified, Link: Link.Wired, MaxRateHz: 1000 });
+            Assert.That(Model.Find(0x1227) is { Support: Support.Compatible, Opcodes.Gen: 2, Spec.RevisionB: true });
+            Assert.That(Model.Find(0x4444)!.Spec.Dpi, Is.EqualTo(new DpiRange(10, 45000, 10, 10050, 50)));
+            Assert.That(Model.Find(0x0000), Is.Null, "zero marks a missing link");
+            Assert.That(Model.Find(0x4411)!.Priority, Is.GreaterThan(Model.Find(0x4612)!.Priority), "a verified dongle beats an experimental cable");
+            Assert.That(Model.Find(0x1870)?.Support, Is.EqualTo(Support.Unsupported), "Telink office mice are only recognised");
+            Assert.That(Model.Find(0x0001), Is.Null);
+        });
+    }
+
+    [Test]
+    public void Model_LimitsButtonsAndDpiPerMouse()
+    {
+        var vt3pro = Model.Find(0x4415)!; // VT3PRO HSDM: no DPI- button
+        var defaults = Protocol.DefaultButtons(vt3pro);
+        Assert.Multiple(() =>
+        {
+            Assert.That(defaults.Select(m => m.Slot.Id), Is.EqualTo(new[] { 0, 1, 2, 7, 8, 5, 11, 12, 13 }));
+            Assert.That(() => Protocol.ValidateButtons(Protocol.DefaultButtons(Wireless), vt3pro), Throws.TypeOf<DeviceException>());
+            Assert.That(new DpiRange(10, 45000, 10).Normalize(44_997), Is.EqualTo(45000));
+            Assert.That(new DpiRange(50, 26000, 50).Normalize(30_000), Is.EqualTo(26000));
+        });
+    }
+
+    [Test]
+    public void Nordic54_UsesItsOwnFramingKeysDebounceAndDpi()
+    {
+        var vt9max = Model.Find(0x4B08)!; // VT9 MAX V2
+        var vt3 = Model.Find(0x4612)!; // VT3
+        var frame = Protocol.Command(vt3, Opcodes.GenB.Read, Protocol.MemoryArgs(0x0880, 4));
+        var ctrlC = ButtonAction.Keyboard(KeyModifiers.Ctrl, 0x06);
+        var plainA = ButtonAction.Keyboard(KeyModifiers.None, 0x04);
+        Assert.Multiple(() =>
+        {
+            Assert.That((frame.Length, frame[0], frame[1], frame[2]), Is.EqualTo((33, (byte)0x06, (byte)0xFF, (byte)0xB4)));
+            Assert.That(Protocol.ToWire(ctrlC, vt3).ToArray(), Is.EqualTo(new byte[] { 0x02, 0x06, 0x01, 0x00 }));
+            Assert.That(Protocol.ToWire(plainA, vt3).ToArray(), Is.EqualTo(new byte[] { 0x0D, 0x04, 0x00, 0x00 }));
+            Assert.That(Protocol.FromWire(Protocol.ToWire(ctrlC, vt3), vt3), Is.EqualTo(ctrlC));
+            Assert.That(Protocol.FromWire(Protocol.ToWire(plainA, vt3), vt3), Is.EqualTo(plainA));
+            Assert.That(Protocol.ToWire(ctrlC, Wireless), Is.EqualTo(ctrlC), "Realtek keeps the canonical form");
+            Assert.That(vt3.Buttons.Select(b => b.Id), Has.None.AnyOf(11, 12), "the Nordic54 wheel encoding is not decoded");
+            Assert.That(Protocol.EncodeDebounce(3, vt3.Debounce(Opcodes.GenB)), Is.EqualTo(8));
+            Assert.That(Protocol.DecodeDebounce(16, vt3.Debounce(Opcodes.GenB)), Is.EqualTo(4));
+            Assert.That(vt9max.Spec.Dpi, Is.EqualTo(new DpiRange(10, 60000, 1)));
+            Assert.That(Model.Find(0x4620)!.Spec.Dpi.Normalize(12_030), Is.EqualTo(12_050), "VT0 MAX: 50 steps above 10050");
+            Assert.That(vt3.Spec.Dpi, Is.EqualTo(new DpiRange(50, 26000, 50)));
+            Assert.That(vt9max.LiftOffBaseMm, Is.EqualTo(0.7));
+        });
+
+        var image = new byte[Protocol.ImageLength];
+        image[0] = image[2] = 0x02;
+        var next = Protocol.EncodeSettings(image, new Changes(PollingRateHz: 1000), Model.Find(0x4612)!, Opcodes.GenB);
+        Assert.That(next[..4], Is.EqualTo(new byte[] { 0x01, 0x00, 0x02, 0x00 }), "Nordic54 writes the rate to byte 0 only");
+    }
+
+    [Test]
+    public void Plausibility_RejectsPlaceholderImages()
+    {
+        var vt3 = Model.Find(0x4612)!;
+        var live = Image(LiveLod, LiveSensor);
+        var zeros = (byte[])live.Clone();
+        Array.Clear(zeros, 0x08, 16);
+        Array.Clear(zeros, 0x48, 16);
+        var badY = (byte[])live.Clone();
+        BinaryPrimitives.WriteUInt16LittleEndian(badY.AsSpan(0x48), 0xFFFF);
+        var table = new byte[Protocol.ButtonTableLength];
+        foreach (var slot in vt3.Buttons)
+        {
+            ButtonAction.Of(slot.DefaultType).ToArray().CopyTo(table, slot.Address - Protocol.AddrButtons);
+        }
+        Assert.Multiple(() =>
+        {
+            Assert.That(Protocol.IsPlausible(live, vt3), Is.True);
+            Assert.That(Protocol.IsPlausible(zeros, vt3), Is.False, "all-zero DPI");
+            Assert.That(Protocol.IsPlausible(badY, vt3), Is.False, "unset Y on an active stage");
+            Assert.That(Protocol.IsPlausibleButtons(table, vt3), Is.True);
+            table[0] = 0x42;
+            Assert.That(Protocol.IsPlausibleButtons(table, vt3), Is.False, "unknown action type");
+        });
+    }
+
+    [Test]
+    public void Endpoint_PrefersALongReportCollectionForNordic54()
+    {
+        HidInfo Info(string path, ushort usage, int input) => new(path, 0x4612, usage, input, 33, "n");
+        var match = Endpoint.Match([Info("cmd", 0x0E, 33), Info("col05", 0x02, 7), Info("col07", 0x02, 18)], out _).Single();
+        Assert.That(match.Report?.Path, Is.EqualTo("col07"), "the 0x07 status report needs 18 bytes");
     }
 
     [Test]
@@ -141,10 +241,13 @@ public sealed class ProtocolTests
     {
         Assert.Multiple(() =>
         {
-            Assert.That(Notification.Parse([0xBB, 0, 0, 1, 0, 2, 95, 0]), Is.EqualTo(new Notification.BatteryChanged(new Battery(95, true))));
-            Assert.That(Notification.Parse([0xBB, 0, 0, 0, 0, 0, 0, 0]), Is.EqualTo(new Notification.BatteryChanged(null)));
-            Assert.That(Notification.Parse([0x06, 1, 2]), Is.TypeOf<Notification.Wake>());
-            Assert.That(Notification.Parse([0xBD, 0x02, 0]), Is.Null);
+            Assert.That(Notification.Parse([0xBB, 0, 0, 1, 0, 2, 95, 0], Family.Realtek), Is.EqualTo(new Notification.BatteryChanged(new Battery(95, true))));
+            Assert.That(Notification.Parse([0xBB, 0, 0, 0, 0, 0, 0, 0], Family.Realtek), Is.EqualTo(new Notification.BatteryChanged(null)));
+            Assert.That(Notification.Parse([0x06, 1, 2], Family.Realtek), Is.TypeOf<Notification.Wake>());
+            Assert.That(Notification.Parse([0xBD, 0x02, 0], Family.Realtek), Is.Null);
+            Assert.That(Notification.Parse([0x07, 0, 0, 0, 0, 0, 0, 1, 64, 0], Family.Realtek), Is.Null, "0x07 is Nordic54's status report only");
+            Assert.That(Notification.Parse([0x07, 0, 0, 0, 0, 0, 0, 2, 64, 0], Family.Nordic54), Is.EqualTo(new Notification.BatteryChanged(new Battery(64, true))));
+            Assert.That(Notification.Parse([0x06, 1, 2], Family.Nordic54), Is.Null, "0x06 is Nordic54's command report");
         });
     }
 
@@ -188,6 +291,111 @@ public sealed class DeviceServiceTests
             await Task.Delay(20);
         }
         return await service.ReadAsync();
+    }
+
+    [Test]
+    public async Task UnverifiedMouse_WithUndecodableSettings_IsClosedAndNeverWritten()
+    {
+        var mouse = new VirtualMouse(0x4612); // VT3 (Nordic54, experimental)
+        mouse.Memory[0x0880] = 0x33; // no polling code: the layout does not fit
+        var opcodes = new List<byte>();
+        mouse.OnCommand = frame => { lock (opcodes) { opcodes.Add(frame[2]); } return true; };
+        using var service = Start(mouse);
+        for (var i = 0; i < 100 && service.State.Connection is not Connection.Unsupported; i++)
+        {
+            await Task.Delay(20);
+        }
+        Assert.That(service.State.Connection, Is.EqualTo(new Connection.Unsupported(Model.Find(0x4612)!)));
+        var refused = Assert.CatchAsync<DeviceException>(() => service.ApplyAsync(1, PollingRateHz: 500));
+        await Task.Delay(100);
+        lock (opcodes)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(refused!.Error, Is.Not.EqualTo(DeviceError.VerifyFailed));
+                Assert.That(opcodes, Has.None.AnyOf((byte)0xA5, (byte)0xB5, (byte)0xAD, (byte)0xD0), "nothing was written");
+                Assert.That(opcodes, Has.None.AnyOf((byte)0xA4, (byte)0xAA), "a Gen-B Nordic mouse is never asked in Gen-A");
+                Assert.That(opcodes.Count(op => op == 0xB4), Is.LessThan(10), "a rejected mouse is not re-read on every probe");
+            });
+        }
+    }
+
+    [Test]
+    public async Task UnverifiedMouse_ThatNeverAnswers_IsRejectedAfterThreeTries()
+    {
+        var mouse = new VirtualMouse(0x4612) { OnCommand = _ => false }; // every reply is all zeros
+        using var service = Start(mouse);
+        for (var i = 0; i < 400 && service.State.Connection is not Connection.Unsupported; i++)
+        {
+            await Task.Delay(50);
+        }
+        Assert.That(service.State.Connection, Is.TypeOf<Connection.Unsupported>(), "silence is not our dialect");
+    }
+
+    [Test]
+    public async Task FactoryReset_BeforeTheFirstRead_ReadsFirstInsteadOfBanning()
+    {
+        var mouse = new VirtualMouse(0x4612) { Asleep = true };
+        using var service = Start(mouse);
+        for (var i = 0; i < 100 && service.State.Connection is not Connection.Connected { Asleep: true }; i++)
+        {
+            await Task.Delay(20);
+        }
+        mouse.Asleep = false;
+        var generation = ((Connection.Connected)service.State.Connection).Generation;
+        var after = await service.FactoryResetAsync(generation);
+        Assert.Multiple(() =>
+        {
+            Assert.That(after.Model.ProductId, Is.EqualTo(0x4612));
+            Assert.That(service.State.Connection, Is.TypeOf<Connection.Connected>(), "a healthy mouse is not banned");
+        });
+    }
+
+    [Test]
+    public async Task Rejection_SurvivesADemoRoundTrip()
+    {
+        var mouse = new VirtualMouse(0x4612);
+        mouse.Memory[0x0880] = 0x33;
+        var reads = 0;
+        mouse.OnCommand = frame => { if (frame[2] == 0xB4) { Interlocked.Increment(ref reads); } return true; };
+        using var service = Start(mouse);
+        for (var i = 0; i < 100 && service.State.Connection is not Connection.Unsupported; i++)
+        {
+            await Task.Delay(20);
+        }
+        var before = reads;
+        await service.SetDemoAsync(true);
+        var back = Assert.ThrowsAsync<UnsupportedMouseException>(() => service.SetDemoAsync(false));
+        Assert.Multiple(() =>
+        {
+            Assert.That(back!.Error, Is.EqualTo(DeviceError.Unsupported), "not 'no mouse'");
+            Assert.That(reads, Is.EqualTo(before), "the rejected mouse is not read again");
+            Assert.That(service.State.Connection, Is.TypeOf<Connection.Unsupported>());
+        });
+    }
+
+    [Test]
+    public async Task ExperimentalMouse_WithPlausibleSettings_IsWritableAndVerified()
+    {
+        using var service = Start(new VirtualMouse(0x4612));
+        var snapshot = await Connected(service);
+        var after = await service.ApplyAsync(snapshot.Generation, PollingRateHz: 500, Sensor: snapshot.Sensor with { PressDebounce = 4 });
+        Assert.Multiple(() =>
+        {
+            Assert.That(after.Model.Support, Is.EqualTo(Support.Experimental));
+            Assert.That(after.PollingRateHz, Is.EqualTo(500));
+            Assert.That(after.Sensor.PressDebounce, Is.EqualTo(4), "Nordic54 step 4 = raw 16");
+        });
+    }
+
+    [Test]
+    public async Task Presets_KeepDebounceWhenTheEncodingDiffers()
+    {
+        using var source = Start(new VirtualMouse());
+        var saved = Preset.From(await Connected(source), "a", null, DateTimeOffset.UnixEpoch);
+        var target = (await Connected(source)) with { Model = Model.Find(0x4612)!, Opcodes = Opcodes.GenB };
+        var sensor = saved.ToSensor(target with { Sensor = target.Sensor with { PressDebounce = 6, ReleaseDebounce = 5 } });
+        Assert.That((sensor.PressDebounce, sensor.ReleaseDebounce), Is.EqualTo((6, 5)), "Gen-A steps are not Nordic54 steps");
     }
 
     [Test]
@@ -303,9 +511,8 @@ public sealed class DeviceServiceTests
               "buttons":[{"slot":{"id":0},"action":{"type":"left_click","raw":[3,0,1,0]}}]}]
             """);
         var legacy = (await service.ListPresetsAsync()).Single();
-        var error = Assert.ThrowsAsync<DeviceException>(() => service.ApplyPresetAsync(snapshot.Generation, legacy.Id));
-        Assert.That(error!.Error, Is.EqualTo(DeviceError.Invalid), "an incomplete button table must be rejected before writing");
-        Assert.That(service.Cached!.Sensor, Is.EqualTo(snapshot.Sensor));
+        var partial = await service.ApplyPresetAsync(snapshot.Generation, legacy.Id);
+        Assert.That(partial.Buttons, Is.EqualTo(snapshot.Buttons), "buttons a preset does not list (another model's preset) keep their actions");
 
         var withoutButtons = File.ReadAllText(Path.Combine(_dir, "presets.json")).Replace("\"buttons\"", "\"ignored\"", StringComparison.Ordinal);
         File.WriteAllText(Path.Combine(_dir, "presets.json"), withoutButtons);

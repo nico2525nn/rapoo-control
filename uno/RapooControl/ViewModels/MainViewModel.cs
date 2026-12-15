@@ -12,6 +12,7 @@ public sealed class MainViewModel : ObservableObject
         nameof(HasBattery), nameof(IsSleeping), nameof(Mode), nameof(BatteryText), nameof(TrayTooltip),
         nameof(ConnectionMessage), nameof(HasConnectionMessage), nameof(SettingsNotice), nameof(DpiNotice),
         nameof(HasDpiNotice), nameof(IsDemoMode), nameof(IsPassive), nameof(CanConfigureDevice), nameof(DeviceGeneration),
+        nameof(LinkText), nameof(SupportText), nameof(IsExperimental), nameof(ExperimentalMessage), nameof(HasMouse),
     ];
 
     private readonly LocalizationService _loc = LocalizationService.Instance;
@@ -40,7 +41,40 @@ public sealed class MainViewModel : ObservableObject
 
     private Connection.Connected? Connected => _state.Connection as Connection.Connected;
 
-    public string DeviceName => _loc.T(Connected?.Model.Name ?? "Rapoo VT9 Pro 4K");
+    /// <summary>The attached catalog mouse, open or merely recognised.</summary>
+    private Model? AttachedModel => _state.Connection switch
+    {
+        Connection.Connected connected => connected.Model,
+        Connection.Unsupported unsupported => unsupported.Model,
+        _ => null,
+    };
+
+    public bool HasMouse => AttachedModel is not null;
+
+    /// <summary>The cached read of the open mouse, if it is current: pages show it without another round trip.</summary>
+    public Snapshot? FreshSnapshot => Device.Cached is { } cached && cached.Generation == DeviceGeneration && CanConfigureDevice ? cached : null;
+
+    public string DeviceName => AttachedModel is { } model
+        ? model.Name + (IsDemoMode ? _loc.T(" (デモ)") : "")
+        : _loc.T("マウス未接続");
+
+    public string LinkText => AttachedModel is { } model ? _loc.T(model.Link == Link.Wired ? "有線" : "無線") : "—";
+
+    public string SupportText => AttachedModel?.Support switch
+    {
+        Support.Verified => _loc.T("動作確認済み"),
+        Support.Compatible => _loc.T("同一プロトコル"),
+        Support.Experimental => _loc.T("実験的サポート"),
+        Support.Unsupported => _loc.T("未対応"),
+        null => "—",
+        _ => throw new InvalidOperationException(),
+    };
+
+    public bool IsExperimental => AttachedModel?.Support == Support.Experimental;
+
+    public string ExperimentalMessage => _loc.T(AttachedModel?.Spec.Family == Family.Nordic54
+        ? "このマウスは公式ソフトの解析だけで対応しています。書き込みのたびに読み戻して確認します。編集できるのはオンボードプロファイル 1 です。"
+        : "このマウスは公式ソフトの解析だけで対応しています。書き込みのたびに読み戻して確認します。");
 
     public string FirmwareText => Connected?.Firmware?.Mouse ?? "—";
 
@@ -79,6 +113,7 @@ public sealed class MainViewModel : ObservableObject
         Connection.Searching { Error: { } error } => _loc.Format("デバイスエラー: {0}", _loc.Error(DeviceException.Describe(error))),
         Connection.Searching => _loc.T(DeviceException.Describe(DeviceError.NotFound)),
         Connection.Updating => _loc.T(DeviceException.Describe(DeviceError.Updating)),
+        Connection.Unsupported => _loc.T(DeviceException.Describe(DeviceError.Unsupported)),
         Connection.Connected { Asleep: true } => _loc.T(DeviceException.Describe(DeviceError.Asleep)),
         Connection.Connected { Battery: null } when !IsPassive => _loc.T("マウスからの応答を待っています。マウスを動かしてください。"),
         _ => string.Empty,

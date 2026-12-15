@@ -25,6 +25,9 @@ public abstract record Connection
     /// <summary>The official updater owns the mouse; no handle is open.</summary>
     public sealed record Updating : Connection;
 
+    /// <summary>A catalog mouse is attached whose protocol is not supported; it is never written to.</summary>
+    public sealed record Unsupported(Model Model) : Connection;
+
     /// <summary>A mouse is open. <paramref name="Battery"/> is null until the first reading.</summary>
     public sealed record Connected(Model Model, long Generation, Battery? Battery, bool Asleep, int ActiveDpi, int PollingRateHz, Firmware? Firmware) : Connection;
 }
@@ -43,12 +46,24 @@ public sealed class DeviceService : IDisposable
 
     private readonly BlockingCollection<Action> _jobs = [];
     private readonly IHidProvider _hardware;
-    private readonly VirtualMouse _virtual = new();
+    /// <summary>RAPOO_DEMO_PID (hex) makes demo mode impersonate another catalog mouse.</summary>
+    private readonly VirtualMouse _virtual = new(
+        ushort.TryParse(Environment.GetEnvironmentVariable("RAPOO_DEMO_PID")?.Replace("0x", "", StringComparison.OrdinalIgnoreCase),
+            System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var pid) &&
+        Model.Find(pid) is not null ? pid : (ushort)0x1211);
     private readonly PresetStore _presets;
     private readonly string _settingsPath;
     private readonly Thread _thread;
 
     private MouseClient? _client;
+
+    /// <summary>Endpoint keys whose settings did not decode; not reopened until they are unplugged.</summary>
+    private readonly HashSet<string> _rejected = [];
+
+    /// <summary>Failed first reads of unverified mice that never answered sensibly, by endpoint key.</summary>
+    private readonly Dictionary<string, int> _silent = [];
+
+    private const int SilentLimit = 3;
     private long _generation;
     private Process? _updater;
     private DateTime _nextProbe, _nextPoll, _lastBatteryOk, _lastWake;
@@ -82,7 +97,15 @@ public sealed class DeviceService : IDisposable
 
     public Task<Snapshot> FactoryResetAsync(long generation) => Run(() =>
     {
-        Writable(generation).FactoryReset();
+        try
+        {
+            Writable(generation).FactoryReset();
+        }
+        catch (UnsupportedMouseException ex)
+        {
+            Reject(ex);
+            throw;
+        }
         return Read();
     });
 
@@ -102,12 +125,8 @@ public sealed class DeviceService : IDisposable
     {
         var preset = _presets.Get(id);
         var current = Read(); // presets fill gaps from the mouse, so never from a cache
-        if (preset.ProtocolGen != 0 && preset.ProtocolGen != current.Opcodes.Gen)
-        {
-            throw new DeviceException(DeviceError.Invalid, "preset is for another hardware generation");
-        }
-        var rate = Math.Min(preset.PollingHz, current.Model.MaxRateHz);
-        return Write(generation, new Changes(rate > 0 ? rate : null, preset.ToDpi(current.Dpi), preset.ToSensor(current.Sensor), preset.ToButtons()));
+        var rate = current.Model.PollingRates.LastOrDefault(hz => hz <= preset.PollingHz);
+        return Write(generation, new Changes(rate > 0 ? rate : null, preset.ToDpi(current.Dpi), preset.ToSensor(current), preset.ToButtons(current)));
     });
 
     public Task<Snapshot> SetDemoAsync(bool demo) => Run(() =>
@@ -239,13 +258,31 @@ public sealed class DeviceService : IDisposable
 
     private void Reconnect()
     {
-        Close(new Connection.Searching(null));
+        // Publish only the outcome, so a recognised-but-unsupported mouse does not flicker on every probe.
+        _client?.Dispose();
+        _client = null;
+        _snapshot = null;
+        if (!_state.Demo)
+        {
+            // Only the real bus says whether a rejected mouse was unplugged; the simulator says nothing about it.
+            var present = _hardware.Enumerate().Select(info => info.Key).ToHashSet();
+            _rejected.RemoveWhere(key => !present.Contains(key));
+            foreach (var key in _silent.Keys.Where(key => !present.Contains(key)).ToArray())
+            {
+                _silent.Remove(key);
+            }
+        }
         var generation = _generation + 1;
         try
         {
-            _client = MouseClient.Open(Provider, _state.Mode == PollingMode.Passive, fast: _state.Demo,
+            _client = MouseClient.Open(Provider, _rejected, _state.Mode == PollingMode.Passive, fast: _state.Demo,
                 n => Post(() => OnNotification(generation, n)),
                 _ => Post(() => { if (generation == _generation) { Reconnect(); } }));
+        }
+        catch (UnsupportedMouseException ex)
+        {
+            Close(new Connection.Unsupported(ex.Model));
+            return;
         }
         catch (DeviceException ex)
         {
@@ -253,7 +290,7 @@ public sealed class DeviceService : IDisposable
             return;
         }
         _generation = generation;
-        var model = _state.Demo ? _client.Model with { Name = _client.Model.Name + " (デモ)" } : _client.Model;
+        var model = _client.Model;
         Publish(_state with { Connection = new Connection.Connected(model, generation, null, false, 0, 0, null) });
         if (_state.Mode != PollingMode.Passive)
         {
@@ -261,10 +298,21 @@ public sealed class DeviceService : IDisposable
             {
                 Read();
             }
-            catch (DeviceException ex) when (ex.Error == DeviceError.Asleep)
+            catch (DeviceException ex) when (ex.Error is DeviceError.Asleep or DeviceError.Unsupported)
             {
+                // Asleep: read again on wake. Unsupported: Read already closed and remembered the endpoint.
             }
         }
+    }
+
+    /// <summary>A mouse whose settings did not decode is closed for good (until replugged); nothing is written to it.</summary>
+    private void Reject(UnsupportedMouseException ex)
+    {
+        if (_client is not null)
+        {
+            _rejected.Add(_client.Endpoint.Command.Key);
+        }
+        Close(new Connection.Unsupported(ex.Model));
     }
 
     private void Close(Connection next)
@@ -314,6 +362,17 @@ public sealed class DeviceService : IDisposable
     {
         _lastBatteryOk = now;
         Update(c => c with { Battery = battery, Asleep = false });
+        if (_snapshot is null && _client is not null && _state.Mode != PollingMode.Passive)
+        {
+            // Connected while asleep: the first wake brings the settings (and, for unverified mice, the plausibility check).
+            try
+            {
+                Read();
+            }
+            catch (DeviceException ex) when (ex.Error is DeviceError.Asleep or DeviceError.Unsupported)
+            {
+            }
+        }
     }
 
     /// <summary>A busy dongle can answer "pending" right after a good reading; do not flash "asleep" for that.</summary>
@@ -327,7 +386,9 @@ public sealed class DeviceService : IDisposable
         Update(c => c with { Asleep = true, Battery = c.Battery is { } b ? b with { Charging = false } : null });
     }
 
-    private MouseClient Client => _client ?? throw new DeviceException(_updater is null ? DeviceError.NotFound : DeviceError.Updating);
+    private MouseClient Client => _client ?? throw (_state.Connection is Connection.Unsupported unsupported
+        ? new UnsupportedMouseException(unsupported.Model)
+        : new DeviceException(_updater is null ? DeviceError.NotFound : DeviceError.Updating));
 
     /// <summary>A full fresh read; 0-TX returns the last read instead of sending anything.</summary>
     private Snapshot Read()
@@ -341,9 +402,27 @@ public sealed class DeviceService : IDisposable
         {
             return Remember(client.ReadSnapshot(_generation));
         }
+        catch (UnsupportedMouseException ex)
+        {
+            Reject(ex);
+            throw;
+        }
         catch (DeviceException ex) when (ex.Error == DeviceError.Asleep)
         {
             Asleep(transient: false, DateTime.UtcNow);
+            throw;
+        }
+        catch (DeviceException ex) when (ex.Error == DeviceError.Io && !client.IsVetted)
+        {
+            // An unverified mouse that keeps answering nonsense to the first read is not speaking our dialect.
+            var key = client.Endpoint.Command.Key;
+            _silent[key] = _silent.GetValueOrDefault(key) + 1;
+            if (_silent[key] >= SilentLimit)
+            {
+                var unsupported = new UnsupportedMouseException(client.Model);
+                Reject(unsupported);
+                throw unsupported;
+            }
             throw;
         }
     }
@@ -364,7 +443,15 @@ public sealed class DeviceService : IDisposable
         var client = Writable(generation);
         var before = _snapshot;
         _snapshot = null; // until the read-back succeeds nothing cached describes the mouse
-        client.Apply(changes);
+        try
+        {
+            client.Apply(changes);
+        }
+        catch (UnsupportedMouseException ex)
+        {
+            Reject(ex);
+            throw;
+        }
         Snapshot after;
         try
         {
@@ -381,6 +468,10 @@ public sealed class DeviceService : IDisposable
 
     private Snapshot Remember(Snapshot snapshot)
     {
+        if (_client is not null)
+        {
+            _silent.Remove(_client.Endpoint.Command.Key);
+        }
         _snapshot = snapshot;
         _lastBatteryOk = DateTime.UtcNow;
         var dpi = snapshot.Dpi.Stages[snapshot.Dpi.CurrentStage - 1].X;

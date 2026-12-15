@@ -2,6 +2,7 @@
     x:Class="RapooControl.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:RapooControl.Controls"
     NavigationCacheMode="Required"
     Loaded="Page_Loaded"
     Unloaded="Page_Unloaded">
@@ -10,99 +11,66 @@
         <StackPanel Style="{StaticResource SettingsPageLayout}">
             <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="設定" />
 
-            <Border Style="{StaticResource CardBorderStyle}">
-                <StackPanel Style="{StaticResource SettingsSectionStyle}">
-                    <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="デバイス" />
-                    <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
-                    <TextBlock
-                        AutomationProperties.LiveSetting="Polite"
-                        Style="{StaticResource PageSubtitleStyle}"
-                        Text="{x:Bind Feedback.Message, Mode=OneWay}" Tag="loc-skip"
-                        Visibility="{x:Bind Feedback.HasMessage, Mode=OneWay}" />
-                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="マウス ファームウェア" />
-                        <TextBlock x:Name="MouseFirmware" Grid.Column="1" Style="{StaticResource SettingsRowValueStyle}" Text="—" Tag="loc-skip" />
-                    </Grid>
-                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="レシーバー ファームウェア" />
-                        <TextBlock x:Name="DongleFirmware" Grid.Column="1" Style="{StaticResource SettingsRowValueStyle}" Text="—" Tag="loc-skip" />
-                    </Grid>
-                    <Grid x:Name="FirmwareUpdateRow" Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="ファームウェア更新" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
-                            <Button x:Name="UpdaterButton" Click="OpenUpdater_Click" Content="公式ソフトを開く" />
-                            <Button x:Name="BrowseButton" Click="BrowseUpdater_Click" Content="ファイルを選択" />
-                        </StackPanel>
-                    </Grid>
-                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="マウスの初期化" />
-                        <Button x:Name="ResetButton" Grid.Column="1" VerticalAlignment="Center"
-                            Click="FactoryReset_Click" Content="工場出荷時設定に戻す" />
-                    </Grid>
-                </StackPanel>
-            </Border>
+            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
+            <TextBlock
+                AutomationProperties.LiveSetting="Polite"
+                Style="{StaticResource PageSubtitleStyle}"
+                Text="{x:Bind Feedback.Message, Mode=OneWay}" Tag="loc-skip"
+                Visibility="{x:Bind Feedback.HasMessage, Mode=OneWay}" />
 
-            <Border Style="{StaticResource CardBorderStyle}">
-                <StackPanel Style="{StaticResource SettingsSectionStyle}">
-                    <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="アプリ" />
-                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="言語" />
-                        <ComboBox x:Name="LanguageCombo" Grid.Column="1" MinWidth="180" VerticalAlignment="Center"
-                            SelectionChanged="LanguageCombo_SelectionChanged">
-                            <ComboBoxItem Content="English" Tag="en" />
-                            <ComboBoxItem Content="日本語" Tag="ja" />
-                        </ComboBox>
-                    </Grid>
-                    <Grid x:Name="CloseToTrayRow" Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="閉じたらトレイに格納" />
-                        <ToggleSwitch x:Name="CloseToTraySwitch" Grid.Column="1" VerticalAlignment="Center"
-                            AutomationProperties.Name="閉じたらトレイに格納"
-                            Toggled="CloseToTray_Toggled" />
-                    </Grid>
-                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock x:Name="AutoStartLabel" Style="{StaticResource SettingsRowLabelStyle}" Text="Windows スタートアップ" Tag="loc-skip" />
-                        <ToggleSwitch x:Name="AutoStartSwitch" Grid.Column="1" VerticalAlignment="Center"
-                            AutomationProperties.Name="Windows スタートアップ"
-                            Toggled="AutoStart_Toggled" />
-                    </Grid>
-                    <Grid x:Name="StartHiddenRow" Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="スタートアップ時にトレイへ格納" />
-                        <ToggleSwitch x:Name="StartHiddenSwitch" Grid.Column="1" VerticalAlignment="Center"
-                            AutomationProperties.Name="スタートアップ時にトレイへ格納"
-                            Toggled="StartHidden_Toggled" />
-                    </Grid>
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="デバイス" />
+            <controls:SettingsCard Header="マウス ファームウェア">
+                <TextBlock x:Name="MouseFirmware" Style="{StaticResource SettingsRowValueStyle}" IsTextSelectionEnabled="True" Text="—" Tag="loc-skip" />
+            </controls:SettingsCard>
+            <controls:SettingsCard Header="レシーバー ファームウェア">
+                <TextBlock x:Name="DongleFirmware" Style="{StaticResource SettingsRowValueStyle}" IsTextSelectionEnabled="True" Text="—" Tag="loc-skip" />
+            </controls:SettingsCard>
+            <controls:SettingsCard x:Name="FirmwareUpdateRow" Header="ファームウェア更新" Description="更新は公式ソフトで行います。その間このアプリはマウスを解放します。">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="UpdaterButton" Click="OpenUpdater_Click" Content="公式ソフトを開く" />
+                    <Button x:Name="BrowseButton" Click="BrowseUpdater_Click" Content="ファイルを選択" />
                 </StackPanel>
-            </Border>
+            </controls:SettingsCard>
+            <controls:SettingsCard Header="マウスの初期化" Description="DPI、センサー、ボタンなど、マウス本体の設定が工場出荷時の状態に戻ります。">
+                <Button x:Name="ResetButton" Click="FactoryReset_Click" Content="工場出荷時設定に戻す" />
+            </controls:SettingsCard>
 
-            <Border Style="{StaticResource CardBorderStyle}">
-                <StackPanel Style="{StaticResource SettingsSectionStyle}">
-                    <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="接続と動作" />
-                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <StackPanel VerticalAlignment="Center" Spacing="4">
-                            <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="ゲーム優先モード（0-TX）" />
-                            <TextBlock Style="{StaticResource PageSubtitleStyle}"
-                                Text="0-TX 中はマウスへの読み書きを停止します。設定を変更するには通常に戻してください。" />
-                        </StackPanel>
-                        <Button x:Name="ModeButton" Grid.Column="1" VerticalAlignment="Center" Click="PollingMode_Click" Tag="loc-skip" />
-                    </Grid>
-                    <Grid Style="{StaticResource SettingsRowStyle}" ColumnDefinitions="*,Auto">
-                        <TextBlock Style="{StaticResource SettingsRowLabelStyle}" Text="デモモード" />
-                        <Button x:Name="DemoButton" Grid.Column="1" VerticalAlignment="Center" Click="DemoMode_Click" Tag="loc-skip" />
-                    </Grid>
-                </StackPanel>
-            </Border>
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="アプリ" />
+            <controls:SettingsCard Header="言語">
+                <ComboBox x:Name="LanguageCombo" MinWidth="160" AutomationProperties.Name="言語" SelectionChanged="LanguageCombo_SelectionChanged">
+                    <ComboBoxItem Content="English" Tag="en" />
+                    <ComboBoxItem Content="日本語" Tag="ja" />
+                </ComboBox>
+            </controls:SettingsCard>
+            <controls:SettingsCard x:Name="CloseToTrayRow" Header="閉じたらトレイに格納">
+                <ToggleSwitch x:Name="CloseToTraySwitch" AutomationProperties.Name="閉じたらトレイに格納" Toggled="CloseToTray_Toggled" />
+            </controls:SettingsCard>
+            <controls:SettingsCard x:Name="AutoStartLabel" Header="Windows スタートアップ" Tag="loc-skip">
+                <ToggleSwitch x:Name="AutoStartSwitch" AutomationProperties.Name="Windows スタートアップ" Toggled="AutoStart_Toggled" />
+            </controls:SettingsCard>
+            <controls:SettingsCard x:Name="StartHiddenRow" Header="スタートアップ時にトレイへ格納">
+                <ToggleSwitch x:Name="StartHiddenSwitch" AutomationProperties.Name="スタートアップ時にトレイへ格納" Toggled="StartHidden_Toggled" />
+            </controls:SettingsCard>
 
-            <Border x:Name="UdevCard" Style="{StaticResource CardBorderStyle}" Visibility="Collapsed">
-                <StackPanel Style="{StaticResource SettingsSectionStyle}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Style="{StaticResource SubtitleTextBlockStyle}" Text="udev 設定" />
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="接続と動作" />
+            <controls:SettingsCard Header="ゲーム優先モード（0-TX）" Description="0-TX 中はマウスへの読み書きを停止します。設定を変更するには通常に戻してください。">
+                <Button x:Name="ModeButton" Click="PollingMode_Click" Tag="loc-skip" />
+            </controls:SettingsCard>
+            <controls:SettingsCard Header="デモモード" Description="マウスの代わりにシミュレーターに接続します。">
+                <Button x:Name="DemoButton" Click="DemoMode_Click" Tag="loc-skip" />
+            </controls:SettingsCard>
+
+            <StackPanel x:Name="UdevCard" Spacing="4" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="udev 設定" />
+                <Border Style="{StaticResource CardBorderStyle}">
+                    <StackPanel Spacing="12">
                         <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="Linux の /dev/hidraw にアクセスするには、以下の udev ルールを適用してください。" />
+                        <TextBox x:Name="UdevCommandBox" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
+                        <Button HorizontalAlignment="Left" Click="CopyUdev_Click" Content="コピー" />
+                        <TextBlock x:Name="UdevFeedback" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
                     </StackPanel>
-                    <TextBox x:Name="UdevCommandBox" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
-                    <Button HorizontalAlignment="Left" Click="CopyUdev_Click" Content="コピー" />
-                    <TextBlock x:Name="UdevFeedback" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
-                </StackPanel>
-            </Border>
+                </Border>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </Page>

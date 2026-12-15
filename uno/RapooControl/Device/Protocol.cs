@@ -20,9 +20,10 @@ public enum DeviceError
     VerifyFailed,
     Invalid,
     Io,
+    Unsupported,
 }
 
-public sealed class DeviceException(DeviceError error, string? detail = null)
+public class DeviceException(DeviceError error, string? detail = null)
     : Exception(detail is null ? Describe(error) : $"{Describe(error)} ({detail})")
 {
     public DeviceError Error { get; } = error;
@@ -46,8 +47,15 @@ public sealed class DeviceException(DeviceError error, string? detail = null)
         DeviceError.VerifyFailed => "設定の反映を確認できませんでした。設定を再読み込みしてください。",
         DeviceError.Invalid => "設定値が範囲外です。",
         DeviceError.Io => "デバイス通信エラー",
+        DeviceError.Unsupported => "このマウスは認識できましたが、まだ設定の読み書きに対応していません。",
         _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
     };
+}
+
+/// <summary>A catalog mouse whose protocol is not implemented, or whose settings did not decode as expected.</summary>
+public sealed class UnsupportedMouseException(Model model) : DeviceException(DeviceError.Unsupported, model.Name)
+{
+    public Model Model { get; } = model;
 }
 
 public enum Link
@@ -65,19 +73,119 @@ public sealed record Opcodes(int Gen, byte Dongle, byte Mouse, byte Read, byte W
     public Opcodes Alternate() => Gen == 1 ? GenB : GenA;
 }
 
-public sealed record Model(string Name, ushort ProductId, Link Link, Opcodes Opcodes, string ReportCollection, int ReportLength, int MaxRateHz, int Priority)
+/// <summary>The implementation class the official A HUB picks for a mouse; it decides the wire dialect.</summary>
+public enum Family
 {
+    /// <summary>MouseForRealtek: the 4K / HSDM line. VT9 Pro 4K is verified on hardware.</summary>
+    Realtek,
+
+    /// <summary>MouseForNordic52: inherits every setting codec from the Realtek line; only firmware query and profiles differ.</summary>
+    Nordic52,
+
+    /// <summary>MouseForNordic54: the VT / MAX / V2 / MASTER line.</summary>
+    Nordic54,
+
+    Telink,
+    NearLink,
+    Wch,
+    Cafe,
+}
+
+/// <summary>How much of the protocol is trusted for a mouse.</summary>
+public enum Support
+{
+    /// <summary>Read and write checked on real hardware.</summary>
+    Verified,
+
+    /// <summary>Same implementation class as a verified mouse.</summary>
+    Compatible,
+
+    /// <summary>Decoded from the official software only; every write is still read back.</summary>
+    Experimental,
+
+    /// <summary>Recognised but never opened.</summary>
+    Unsupported,
+}
+
+/// <summary>Values snap to <paramref name="Step"/>, and to <paramref name="CoarseStep"/> from <paramref name="CoarseFrom"/> up.</summary>
+public sealed record DpiRange(int Min, int Max, int Step, int CoarseFrom = int.MaxValue, int CoarseStep = 0)
+{
+    public int Normalize(int dpi)
+    {
+        var step = dpi >= CoarseFrom ? CoarseStep : Step;
+        return Math.Clamp((int)Math.Round(dpi / (double)step, MidpointRounding.AwayFromZero) * step, Min, Max);
+    }
+
+    public bool Contains(int dpi) => dpi >= Min && dpi <= Max;
+}
+
+/// <summary>One mouse from the official catalog. A zero PID means that link does not exist.</summary>
+public sealed record MouseSpec(string Name, Family Family, ushort WiredPid, ushort WirelessPid, bool RevisionB, DpiRange Dpi, int MaxWiredHz, int MaxWirelessHz, int[] ButtonIds);
+
+/// <summary>A catalog mouse on one link: what an attached PID resolves to.</summary>
+public sealed record Model(MouseSpec Spec, Link Link)
+{
+    public string Name => "Rapoo " + Spec.Name + (Spec.RevisionB ? " (Rev B)" : "");
+
+    public ushort ProductId => Link == Link.Wired ? Spec.WiredPid : Spec.WirelessPid;
+
+    public Support Support => Spec.Family switch
+    {
+        Family.Realtek when Spec.Name == "VT9PRO 4K" && !Spec.RevisionB => Support.Verified,
+        Family.Realtek => Support.Compatible,
+        Family.Nordic52 or Family.Nordic54 => Support.Experimental,
+        Family.Telink or Family.NearLink or Family.Wch or Family.Cafe => Support.Unsupported,
+        _ => throw new ArgumentOutOfRangeException(nameof(Spec), Spec.Family, null),
+    };
+
+    /// <summary>The Nordic54 line frames commands as report 0x06 with 33-byte replies; everything else as 0xBA / 32.</summary>
+    public byte ReportId => Spec.Family == Family.Nordic54 ? (byte)0x06 : Protocol.ReportId;
+
+    public int PacketLength => Spec.Family == Family.Nordic54 ? 33 : Protocol.PacketLength;
+
+    public DebounceCodec Debounce(Opcodes ops) =>
+        Spec.Family == Family.Nordic54 ? DebounceCodec.Nordic54Steps : ops.Gen == 1 ? DebounceCodec.HalfMsSteps : DebounceCodec.MsPlusTwo;
+
+    /// <summary>Lift-off level 0 in millimetres; levels step by 0.1 mm.</summary>
+    public double LiftOffBaseMm => Spec.Family == Family.Nordic54 && IsNordic54Max(Spec.Name) ? 0.7 : 1.0;
+
+    internal static bool IsNordic54Max(string name) =>
+        name.Contains("MAX", StringComparison.Ordinal) || name.Contains("Air", StringComparison.Ordinal) ||
+        name.Contains("V2", StringComparison.Ordinal) || name.Contains("ACE", StringComparison.Ordinal);
+
+    /// <summary>A-HUB-era firmware (revision B, Nordic) speaks the 0xBx set; the first Realtek revision 0xAx. Either falls back.</summary>
+    public Opcodes Opcodes => Spec.Family == Family.Realtek && !Spec.RevisionB ? Opcodes.GenA : Opcodes.GenB;
+
+    public int MaxRateHz => Link == Link.Wired ? Spec.MaxWiredHz : Spec.MaxWirelessHz;
+
+    public IReadOnlyList<int> PollingRates => Protocol.PollingRates.Where(hz => hz <= MaxRateHz).ToArray();
+
+    /// <summary>The Nordic54 wheel encoding (0x0B/0x0C with a direction byte) is not decoded, so its wheel slots are left alone.</summary>
+    public IReadOnlyList<ButtonSlot> Buttons => Protocol.Buttons
+        .Where(slot => Spec.ButtonIds.Contains(slot.Id) && !(Spec.Family == Family.Nordic54 && slot.Id is 11 or 12)).ToArray();
+
     public byte Target => Link == Link.Wired ? (byte)0xFF : (byte)0xA5;
 
     public TimeSpan StepDelay => TimeSpan.FromMilliseconds(Link == Link.Wired ? 5 : 35);
 
-    public static readonly Model[] All =
-    [
-        new("Rapoo VT9 Pro 4K", 0x4411, Link.Wired, Opcodes.GenA, "col06", 10, 1000, 20),
-        new("Rapoo VT9 Pro 4K", 0x1211, Link.Wireless, Opcodes.GenA, "col06", 10, 4000, 10),
-        new("Rapoo VT9 Pro 4K (Rev B)", 0x4427, Link.Wired, Opcodes.GenB, "col05", 7, 1000, 19),
-        new("Rapoo VT9 Pro 4K (Rev B)", 0x1227, Link.Wireless, Opcodes.GenB, "col05", 7, 4000, 9),
-    ];
+    /// <summary>The most trusted mouse wins when several are attached; then wired over a dongle.</summary>
+    public int Priority => (Support.Unsupported - Support) * 10 + (Link == Link.Wired ? 2 : 1);
+
+    /// <summary>
+    /// Notification collection hints: the Gen-A firmware reports on COL06 (10 bytes), Gen-B on COL05 (7 bytes).
+    /// Nordic54's 0x07 status report is 18 bytes and its collection is unknown, so the longest one is preferred.
+    /// </summary>
+    public (string Collection, int Length) ReportHint => Spec.Family == Family.Nordic54 ? (string.Empty, 18)
+        : Opcodes.Gen == 1 ? ("col06", 10) : ("col05", 7);
+
+    /// <summary>Zero marks a missing link in the catalog, so it never matches.</summary>
+    public static Model? Find(ushort productId) => productId == 0 ? null :
+        Catalog.Mice.Where(m => m.WiredPid == productId).Select(m => new Model(m, Link.Wired))
+            .Concat(Catalog.Mice.Where(m => m.WirelessPid == productId).Select(m => new Model(m, Link.Wireless)))
+            .FirstOrDefault();
+
+    /// <summary>The mouse the simulator and the tests stand in for.</summary>
+    public static Model Reference(Link link) => Find(link == Link.Wired ? (ushort)0x4411 : (ushort)0x1211)!;
 }
 
 public sealed record Battery(int Percent, bool Charging);
@@ -90,12 +198,8 @@ public sealed record DpiStage(int Index, int X, int Y);
 public sealed record DpiConfig(int StageCount, int CurrentStage, IReadOnlyList<DpiStage> Stages)
 {
     public const int Slots = 7;
-    public const int MinDpi = 50;
-    public const int MaxDpi = 26000;
 
-    public static int Normalize(int dpi) => Math.Clamp((int)Math.Round(dpi / 50.0, MidpointRounding.AwayFromZero) * 50, MinDpi, MaxDpi);
-
-    public DpiConfig Normalized()
+    public DpiConfig Normalized(DpiRange range)
     {
         if (StageCount is < 1 or > Slots || Stages.Count != Slots)
         {
@@ -104,7 +208,7 @@ public sealed record DpiConfig(int StageCount, int CurrentStage, IReadOnlyList<D
         return this with
         {
             CurrentStage = CurrentStage >= 1 && CurrentStage <= StageCount ? CurrentStage : 1,
-            Stages = Stages.Select((s, i) => new DpiStage(i + 1, Normalize(s.X), Normalize(s.Y))).ToArray(),
+            Stages = Stages.Select((s, i) => new DpiStage(i + 1, range.Normalize(s.X), range.Normalize(s.Y))).ToArray(),
         };
     }
 
@@ -115,7 +219,20 @@ public sealed record DpiConfig(int StageCount, int CurrentStage, IReadOnlyList<D
     public override int GetHashCode() => HashCode.Combine(StageCount, CurrentStage, Stages.Count);
 }
 
-/// <summary>Debounce is a step index (0..6) on Gen 1 and milliseconds (0..32) on Gen 2.</summary>
+/// <summary>How the press / release debounce bytes are stored.</summary>
+public enum DebounceCodec
+{
+    /// <summary>Realtek Gen A: step index 0..6 over 0.5 ms raw units.</summary>
+    HalfMsSteps,
+
+    /// <summary>Gen B: milliseconds 0..32, stored plus two.</summary>
+    MsPlusTwo,
+
+    /// <summary>Nordic54: step index 0..6 over the raw values 3, 4, 5, 8, 16, 24, 32 (assumed ms).</summary>
+    Nordic54Steps,
+}
+
+/// <summary>Debounce is a step index or milliseconds, as <see cref="DebounceCodec"/> says.</summary>
 public sealed record SensorConfig(
     int LiftOff,
     bool MotionSync,
@@ -216,16 +333,16 @@ public sealed record Changes(
         {
             throw new DeviceException(DeviceError.Invalid, $"{hz} Hz > {model.MaxRateHz} Hz");
         }
-        _ = Dpi?.Normalized();
+        _ = Dpi?.Normalized(model.Spec.Dpi);
         if (Buttons is { } buttons)
         {
-            Protocol.ValidateButtons(buttons);
+            Protocol.ValidateButtons(buttons, model);
         }
     }
 
     public bool IsAppliedTo(Snapshot snapshot) =>
         (PollingRateHz is not { } hz || snapshot.PollingRateHz == hz) &&
-        (Dpi is null || snapshot.Dpi == Dpi.Normalized()) &&
+        (Dpi is null || snapshot.Dpi == Dpi.Normalized(snapshot.Model.Spec.Dpi)) &&
         (Sensor is null || snapshot.Sensor == Protocol.Merge(snapshot.Sensor, Sensor, SensorBasis ?? Sensor)) &&
         (Buttons is null || Buttons.All(b => snapshot.Buttons.Any(a => a.Slot.Id == b.Slot.Id && a.Action == b.Action)));
 }
@@ -301,18 +418,18 @@ public static class Protocol
 
     public static readonly (byte Code, string Name)[] Keys = BuildKeys();
 
-    public static IReadOnlyList<ButtonMapping> DefaultButtons =>
-        Buttons.Select(slot => new ButtonMapping(slot, ButtonAction.Of(slot.DefaultType))).ToArray();
+    public static IReadOnlyList<ButtonMapping> DefaultButtons(Model model) =>
+        model.Buttons.Select(slot => new ButtonMapping(slot, ButtonAction.Of(slot.DefaultType))).ToArray();
 
     // ---- frames ----
 
     public static byte[] Command(Model model, byte opcode, ReadOnlySpan<byte> payload = default) =>
-        Frame(model.Target, opcode, payload);
+        Frame(model, model.Target, opcode, payload);
 
-    public static byte[] Frame(byte target, byte opcode, ReadOnlySpan<byte> payload)
+    public static byte[] Frame(Model model, byte target, byte opcode, ReadOnlySpan<byte> payload)
     {
-        var frame = new byte[PacketLength];
-        frame[0] = ReportId;
+        var frame = new byte[model.PacketLength];
+        frame[0] = model.ReportId;
         frame[1] = target;
         frame[2] = opcode;
         payload.CopyTo(frame.AsSpan(3));
@@ -329,8 +446,8 @@ public static class Protocol
     }
 
     /// <summary>Windows strips the report id from GET_REPORT, hidraw keeps it.</summary>
-    public static ReadOnlySpan<byte> Normalize(ReadOnlySpan<byte> raw) =>
-        raw.Length > 0 && raw[0] == ReportId ? raw[1..] : raw;
+    public static ReadOnlySpan<byte> Normalize(ReadOnlySpan<byte> raw, byte reportId) =>
+        raw.Length > 0 && raw[0] == reportId ? raw[1..] : raw;
 
     // ---- decoders ----
 
@@ -371,8 +488,8 @@ public static class Protocol
     /// <summary>Writable blocks, in the order the official tool writes them.</summary>
     public static readonly (int Offset, int Length)[] Segments = [(Polling, 4), (DpiX, 16), (DpiY, 16), (Stage, 4), (LiftOff, 4), (Sensor, 8)];
 
-    public static (int PollingRateHz, DpiConfig Dpi, SensorConfig Sensor) DecodeSettings(byte[] image, Opcodes ops) =>
-        (DecodePollingRate(image[Polling]), DecodeDpi(image), DecodeSensor(image, ops));
+    public static (int PollingRateHz, DpiConfig Dpi, SensorConfig Sensor) DecodeSettings(byte[] image, Model model, Opcodes ops) =>
+        (DecodePollingRate(image[Polling]), DecodeDpi(image, model.Spec.Dpi), DecodeSensor(image, model.Debounce(ops)));
 
     /// <summary>Applies the changes to a copy of the image. Fields that do not change keep their raw bytes.</summary>
     public static byte[] EncodeSettings(byte[] image, Changes changes, Model model, Opcodes ops)
@@ -381,21 +498,60 @@ public static class Protocol
         if (changes.PollingRateHz is { } hz)
         {
             next[Polling] = EncodePollingRate(hz);
-            next[Polling + 2] = model.Link == Link.Wired ? next[Polling] : next[Polling + 2];
+            // Realtek keeps a wired copy at +2; Nordic54 has only byte 0.
+            next[Polling + 2] = model.Link == Link.Wired && model.Spec.Family != Family.Nordic54 ? next[Polling] : next[Polling + 2];
         }
         if (changes.Dpi is { } dpi)
         {
-            EncodeDpi(next, dpi.Normalized());
+            EncodeDpi(next, dpi.Normalized(model.Spec.Dpi), model.Spec.Dpi);
         }
         if (changes.Sensor is { } sensor)
         {
-            var current = DecodeSensor(next, ops);
-            EncodeSensor(next, Merge(current, sensor, changes.SensorBasis ?? current), current, ops);
+            var codec = model.Debounce(ops);
+            var current = DecodeSensor(next, codec);
+            EncodeSensor(next, Merge(current, sensor, changes.SensorBasis ?? current), current, codec);
         }
         return next;
     }
 
-    private static DpiConfig DecodeDpi(byte[] image)
+    /// <summary>Whether an image read from an untested mouse decodes to values this layout can produce.</summary>
+    public static bool IsPlausible(byte[] image, Model model)
+    {
+        var count = image[DpiX + 14] + 1;
+        if (DecodePollingRate(image[Polling]) == 0 || count > DpiConfig.Slots || image[Stage] >= count ||
+            image[LiftOff] is < 1 or > 11 || image[Sensor + 2] is < 1 or > 120 || (sbyte)image[Sensor + 4] is < -30 or > 30)
+        {
+            return false;
+        }
+        // The active stages must hold real values on both axes (no 0 / 0xFFFF placeholders, nothing out of range).
+        for (var i = 0; i < count; i++)
+        {
+            int x = BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(DpiX + i * 2));
+            int y = BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(DpiY + i * 2));
+            if (!model.Spec.Dpi.Contains(x) || !model.Spec.Dpi.Contains(y))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>Action types the official software writes (Realtek and Nordic54 forms); anything else means the table is not where we think.</summary>
+    private static readonly byte[] KnownActionTypes = [0x00, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0xFF];
+
+    public static bool IsPlausibleButtons(ReadOnlySpan<byte> table, Model model)
+    {
+        foreach (var slot in model.Buttons)
+        {
+            if (!KnownActionTypes.Contains(table[slot.Address - AddrButtons]))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static DpiConfig DecodeDpi(byte[] image, DpiRange range)
     {
         var count = image[DpiX + 14] + 1 is var c and >= 1 and <= DpiConfig.Slots ? c : DpiConfig.Slots;
         var current = image[Stage] + 1 is var s && s >= 1 && s <= count ? s : 1;
@@ -405,15 +561,15 @@ public static class Protocol
             var x = (int)BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(DpiX + i * 2));
             x = x is 0 or 0xFFFF ? 800 : x;
             var y = (int)BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(DpiY + i * 2));
-            stages[i] = new DpiStage(i + 1, x, y is >= DpiConfig.MinDpi and <= DpiConfig.MaxDpi ? y : x);
+            stages[i] = new DpiStage(i + 1, x, range.Contains(y) ? y : x);
         }
         return new DpiConfig(count, current, stages);
     }
 
     /// <summary>Overwrites only the slots whose decoded value differs, so vendor sentinels in unchanged slots survive.</summary>
-    private static void EncodeDpi(byte[] image, DpiConfig desired)
+    private static void EncodeDpi(byte[] image, DpiConfig desired, DpiRange range)
     {
-        var current = DecodeDpi(image);
+        var current = DecodeDpi(image, range);
         // Active slots are always written: an unset slot (0xFFFF) decodes as 800 and must not stay unset once enabled.
         foreach (var stage in desired.Stages.Where(stage => stage.Index <= desired.StageCount || stage != current.Stages[stage.Index - 1]))
         {
@@ -425,29 +581,48 @@ public static class Protocol
         image[Stage] = (byte)(desired.CurrentStage - 1);
     }
 
-    public static int DecodeDebounce(byte raw, Opcodes ops)
+    private static readonly byte[] Nordic54DebounceSteps = [3, 4, 5, 8, 16, 24, 32];
+
+    /// <summary>The values the debounce pickers offer, with their labels.</summary>
+    public static IReadOnlyList<(int Value, string Label)> DebounceChoices(DebounceCodec codec) => codec switch
     {
-        if (ops.Gen == 2)
-        {
-            return Math.Max(raw - 2, 0);
-        }
+        DebounceCodec.HalfMsSteps => DebounceSteps.Select((step, index) => (index, step.Label)).ToArray(),
+        DebounceCodec.MsPlusTwo => Enumerable.Range(0, 33).Select(ms => (ms, $"{ms} ms")).ToArray(),
+        DebounceCodec.Nordic54Steps => Nordic54DebounceSteps.Select((raw, index) => (index, $"{raw} ms")).ToArray(),
+        _ => throw new ArgumentOutOfRangeException(nameof(codec), codec, null),
+    };
+
+    public static int DecodeDebounce(byte raw, DebounceCodec codec) => codec switch
+    {
+        DebounceCodec.MsPlusTwo => Math.Max(raw - 2, 0),
+        DebounceCodec.HalfMsSteps => Nearest(DebounceSteps.Select(step => step.Raw).ToArray(), raw),
+        DebounceCodec.Nordic54Steps => Nearest(Nordic54DebounceSteps, raw),
+        _ => throw new ArgumentOutOfRangeException(nameof(codec), codec, null),
+    };
+
+    public static byte EncodeDebounce(int value, DebounceCodec codec) => codec switch
+    {
+        DebounceCodec.MsPlusTwo => (byte)(Checked(value, 0, 32) + 2),
+        DebounceCodec.HalfMsSteps => DebounceSteps[Checked(value, 0, DebounceSteps.Length - 1)].Raw,
+        DebounceCodec.Nordic54Steps => Nordic54DebounceSteps[Checked(value, 0, Nordic54DebounceSteps.Length - 1)],
+        _ => throw new ArgumentOutOfRangeException(nameof(codec), codec, null),
+    };
+
+    private static int Nearest(byte[] steps, byte raw)
+    {
         var best = 0;
-        for (var i = 1; i < DebounceSteps.Length; i++)
+        for (var i = 1; i < steps.Length; i++)
         {
-            best = Math.Abs(raw - DebounceSteps[i].Raw) < Math.Abs(raw - DebounceSteps[best].Raw) ? i : best;
+            best = Math.Abs(raw - steps[i]) < Math.Abs(raw - steps[best]) ? i : best;
         }
         return best;
     }
 
-    public static byte EncodeDebounce(int value, Opcodes ops) => ops.Gen == 2
-        ? value is >= 0 and <= 32 ? (byte)(value + 2) : throw new DeviceException(DeviceError.Invalid, $"debounce {value} ms")
-        : value >= 0 && value < DebounceSteps.Length ? DebounceSteps[value].Raw : throw new DeviceException(DeviceError.Invalid, $"debounce step {value}");
-
-    private static SensorConfig DecodeSensor(byte[] image, Opcodes ops) => new(
+    private static SensorConfig DecodeSensor(byte[] image, DebounceCodec codec) => new(
         LiftOff: Math.Clamp(image[LiftOff] - 1, 0, 10),
         MotionSync: image[LiftOff + 1] != 0,
-        PressDebounce: DecodeDebounce(image[Sensor], ops),
-        ReleaseDebounce: DecodeDebounce(image[Sensor + 1], ops),
+        PressDebounce: DecodeDebounce(image[Sensor], codec),
+        ReleaseDebounce: DecodeDebounce(image[Sensor + 1], codec),
         SleepMinutes: image[Sensor + 2],
         Ripple: (image[Sensor + 3] & 0x01) == 0,
         LinearCorrection: (image[Sensor + 3] & 0x02) == 0,
@@ -469,13 +644,13 @@ public static class Protocol
         desired.LedLowPower != basis.LedLowPower ? desired.LedLowPower : onto.LedLowPower);
 
     /// <summary>Writes and range-checks only the fields that change, so an odd value already on the mouse never blocks an edit.</summary>
-    private static void EncodeSensor(byte[] image, SensorConfig d, SensorConfig c, Opcodes ops)
+    private static void EncodeSensor(byte[] image, SensorConfig d, SensorConfig c, DebounceCodec codec)
     {
         void Put(int offset, bool changed, Func<int> value) => image[offset] = changed ? (byte)value() : image[offset];
         Put(LiftOff, d.LiftOff != c.LiftOff, () => Checked(d.LiftOff, 0, 10) + 1);
         Put(LiftOff + 1, d.MotionSync != c.MotionSync, () => Bit(d.MotionSync));
-        Put(Sensor, d.PressDebounce != c.PressDebounce, () => EncodeDebounce(d.PressDebounce, ops));
-        Put(Sensor + 1, d.ReleaseDebounce != c.ReleaseDebounce, () => EncodeDebounce(d.ReleaseDebounce, ops));
+        Put(Sensor, d.PressDebounce != c.PressDebounce, () => EncodeDebounce(d.PressDebounce, codec));
+        Put(Sensor + 1, d.ReleaseDebounce != c.ReleaseDebounce, () => EncodeDebounce(d.ReleaseDebounce, codec));
         Put(Sensor + 2, d.SleepMinutes != c.SleepMinutes, () => Checked(d.SleepMinutes, 2, 120));
         Put(Sensor + 3, (d.Ripple, d.LinearCorrection) != (c.Ripple, c.LinearCorrection), () => (1 - Bit(d.Ripple)) | (2 - 2 * Bit(d.LinearCorrection)));
         Put(Sensor + 4, d.AngleDeg != c.AngleDeg, () => (sbyte)Checked(d.AngleDeg, -30, 30));
@@ -488,25 +663,45 @@ public static class Protocol
 
     private static int Bit(bool value) => value ? 1 : 0;
 
-    public static IReadOnlyList<ButtonMapping> DecodeButtons(ReadOnlySpan<byte> table)
+    public static IReadOnlyList<ButtonMapping> DecodeButtons(ReadOnlySpan<byte> table, Model model)
     {
-        var result = new ButtonMapping[Buttons.Length];
-        for (var i = 0; i < Buttons.Length; i++)
+        var slots = model.Buttons;
+        var result = new ButtonMapping[slots.Count];
+        for (var i = 0; i < slots.Count; i++)
         {
-            result[i] = new ButtonMapping(Buttons[i], ButtonAction.From(table[(Buttons[i].Address - AddrButtons)..]));
+            result[i] = new ButtonMapping(slots[i], FromWire(ButtonAction.From(table[(slots[i].Address - AddrButtons)..]), model));
         }
         return result;
     }
 
-    /// <summary>A table must keep Left Click on a clickable button and cover every slot once.</summary>
-    public static void ValidateButtons(IReadOnlyList<ButtonMapping> table)
+    /// <summary>
+    /// Nordic54 stores a shortcut as <c>02 key mod key2</c>, or <c>0D key key2 key3</c> without modifiers; the
+    /// canonical form is Realtek's <c>02 00 mod key</c>. Multi-key shortcuts are left raw.
+    /// </summary>
+    public static ButtonAction FromWire(ButtonAction raw, Model model) => model.Spec.Family != Family.Nordic54 ? raw : raw switch
     {
-        if (table.Count != Buttons.Length || table.Select(m => m.Slot.Id).Distinct().Count() != Buttons.Length ||
-            table.Any(m => Buttons.All(slot => slot.Id != m.Slot.Id)))
+        { B0: 0x02, B1: not 0, B3: 0 } => new(0x02, 0x00, raw.B2, raw.B1),
+        { B0: 0x0D, B1: not 0, B2: 0, B3: 0 } => new(0x02, 0x00, 0x00, raw.B1),
+        _ => raw,
+    };
+
+    public static ButtonAction ToWire(ButtonAction action, Model model) => model.Spec.Family != Family.Nordic54 ? action : action switch
+    {
+        { B0: 0x02, B1: 0x00, B2: 0x00, B3: not 0 } => new(0x0D, action.B3, 0x00, 0x00),
+        { B0: 0x02, B1: 0x00, B3: not 0 } => new(0x02, action.B3, action.B2, 0x00),
+        _ => action,
+    };
+
+    /// <summary>A table must keep Left Click on a clickable button and cover every slot of the model once.</summary>
+    public static void ValidateButtons(IReadOnlyList<ButtonMapping> table, Model model)
+    {
+        var slots = model.Buttons;
+        if (table.Count != slots.Count || table.Select(m => m.Slot.Id).Distinct().Count() != slots.Count ||
+            table.Any(m => slots.All(slot => slot.Id != m.Slot.Id)))
         {
             throw new DeviceException(DeviceError.Invalid, "button table");
         }
-        if (!table.Any(m => m.Action.IsLeftClick && Buttons.First(s => s.Id == m.Slot.Id).Clickable))
+        if (!table.Any(m => m.Action.IsLeftClick && slots.First(s => s.Id == m.Slot.Id).Clickable))
         {
             throw new DeviceException(DeviceError.MissingLeftClick);
         }

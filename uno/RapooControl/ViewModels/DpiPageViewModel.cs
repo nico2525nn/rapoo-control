@@ -13,13 +13,14 @@ public sealed class DpiPageViewModel : ObservableObject
     private int _currentStage = 2;
     private int? _chosenRate; // only a rate the user picked is ever written
     private bool _isBusy;
+    private bool _separateXY;
 
     public DpiPageViewModel(MainViewModel shell)
     {
         _shell = shell;
         for (var i = 1; i <= DpiConfig.Slots; i++)
         {
-            var stage = new DpiStageViewModel(i, Math.Min(800 << (i - 1), DpiConfig.MaxDpi));
+            var stage = new DpiStageViewModel(i, Model.Reference(Link.Wired).Spec.Dpi.Normalize(800 << (i - 1)));
             stage.PropertyChanged += (_, _) => OnPropertyChanged(nameof(IsDirty));
             Stages.Add(stage);
         }
@@ -32,7 +33,7 @@ public sealed class DpiPageViewModel : ObservableObject
 
     public IReadOnlyList<int> CurrentStageOptions => Enumerable.Range(1, _stageCount).ToArray();
 
-    private int[] Rates => Protocol.PollingRates.Where(rate => rate <= (_saved?.Model.MaxRateHz ?? 4000)).ToArray();
+    private int[] Rates => [.. _saved?.Model.PollingRates ?? Model.Reference(Link.Wireless).PollingRates];
 
     public IReadOnlyList<string> PollingRateOptions =>
         Rates.Select(rate => rate.ToString("N0", CultureInfo.InvariantCulture) + " Hz").ToArray();
@@ -81,6 +82,27 @@ public sealed class DpiPageViewModel : ObservableObject
         }
     }
 
+    /// <summary>Off for most people: one DPI per stage, written to both axes. On shows X and Y.</summary>
+    public bool SeparateXY
+    {
+        get => _separateXY;
+        set
+        {
+            if (value == _separateXY)
+            {
+                return;
+            }
+            SetSeparate(value);
+            foreach (var stage in Stages.Where(stage => !value && stage.IsVisible))
+            {
+                stage.Y = stage.X; // linking makes Y follow X on the active stages
+            }
+            OnPropertyChanged(nameof(IsDirty));
+        }
+    }
+
+    public bool IsLinked => !_separateXY;
+
     public bool IsBusy
     {
         get => _isBusy;
@@ -101,12 +123,19 @@ public sealed class DpiPageViewModel : ObservableObject
 
     public void Load(Snapshot snapshot)
     {
+        foreach (var stage in Stages)
+        {
+            stage.Range = snapshot.Model.Spec.Dpi;
+        }
         foreach (var stage in snapshot.Dpi.Stages)
         {
             Stages[stage.Index - 1].X = stage.X;
             Stages[stage.Index - 1].Y = stage.Y;
         }
         _saved = snapshot;
+        // Never hide a value: a mouse that already has different X and Y opens with them separated.
+        // Decided before the stage count, which links the active stages when not separated.
+        SetSeparate(snapshot.Dpi.Stages.Take(snapshot.Dpi.StageCount).Any(stage => stage.X != stage.Y));
         SetStageCount(snapshot.Dpi.StageCount);
         _currentStage = snapshot.Dpi.CurrentStage;
         _chosenRate = null;
@@ -147,6 +176,17 @@ public sealed class DpiPageViewModel : ObservableObject
     private DpiConfig Draft() => new(_stageCount, _currentStage,
         Stages.Select(stage => new DpiStage(stage.Index, (int)stage.X, (int)stage.Y)).ToArray());
 
+    /// <summary>Switches the editor layout without touching any value.</summary>
+    private void SetSeparate(bool separate)
+    {
+        _separateXY = separate;
+        foreach (var stage in Stages)
+        {
+            stage.IsSeparate = separate;
+        }
+        Notify(nameof(SeparateXY), nameof(IsLinked));
+    }
+
     private void SetStageCount(int count)
     {
         _stageCount = Math.Clamp(count, 1, DpiConfig.Slots);
@@ -154,6 +194,10 @@ public sealed class DpiPageViewModel : ObservableObject
         foreach (var stage in Stages)
         {
             stage.IsVisible = stage.Index <= _stageCount;
+            if (stage.IsVisible && !_separateXY)
+            {
+                stage.Y = stage.X; // a stage enabled while linked gets one value
+            }
         }
         Notify(nameof(StageCount), nameof(StageCountIndex), nameof(CurrentStage), nameof(CurrentStageIndex),
             nameof(CurrentStageOptions), nameof(IsDirty));

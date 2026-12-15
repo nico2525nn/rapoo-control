@@ -84,6 +84,11 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
     {
         if (e.PropertyName is nameof(MainViewModel.CanConfigureDevice) or nameof(MainViewModel.DeviceGeneration))
         {
+            // A mouse that finishes connecting while the page is open fills it in.
+            if (_draft.Count == 0 && ViewModel.FreshSnapshot is { } fresh && _saved?.Generation != fresh.Generation)
+            {
+                Show(fresh);
+            }
             UpdateControls();
         }
     }
@@ -132,7 +137,7 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
             return;
         }
         _draft.Clear();
-        foreach (var slot in Protocol.Buttons)
+        foreach (var slot in _saved!.Model.Buttons)
         {
             SetDraft(slot, ButtonAction.Of(slot.DefaultType));
         }
@@ -229,6 +234,8 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
     {
         AssignmentList.Visibility = HasMappings ? Visibility.Visible : Visibility.Collapsed;
         AssignmentList.IsEnabled = ResetButton.IsEnabled = CanEdit;
+        // The defaults are the VT9 Pro 4K's; other models' factory layouts are not known, so no reset offer for them.
+        ResetButton.Visibility = _saved is null || _saved.Model.Support == Support.Verified ? Visibility.Visible : Visibility.Collapsed;
         DeviceNotice.Text = ViewModel.SettingsNotice;
         DeviceNotice.Visibility = DeviceNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ActionsChanged?.Invoke(this, EventArgs.Empty);

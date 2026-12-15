@@ -12,8 +12,9 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
     private bool _languageReady;
     private bool _trayPrefsReady;
 
-    private const string UdevInstallCommand =
-        "echo 'SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"24ae\", ATTRS{idProduct}==\"1211|4411|1227|4427\", MODE=\"0660\", TAG+=\"uaccess\"' | " +
+    /// <summary>Only the mice the app can configure, so keyboards and other Rapoo devices stay root-only.</summary>
+    private static readonly string UdevInstallCommand =
+        $"echo 'SUBSYSTEM==\"hidraw\", ATTRS{{idVendor}}==\"24ae\", ATTRS{{idProduct}}==\"{Catalog.UdevProducts}\", MODE=\"0660\", TAG+=\"uaccess\"' | " +
         "sudo tee /etc/udev/rules.d/70-rapoo-vt9pro.rules && sudo udevadm control --reload-rules && sudo udevadm trigger";
 
     private MainViewModel ViewModel => App.Instance.ViewModel;
@@ -21,6 +22,8 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
 
     public bool CanReload => !Feedback.IsBusy && ViewModel.CanConfigureDevice;
     public bool CanApply => false;
+
+    public bool HasApply => false;
     public event EventHandler? ActionsChanged;
 
     public SettingsPage()
@@ -216,7 +219,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         var idle = !Feedback.IsBusy;
         var loc = LocalizationService.Instance;
         var startupLabel = loc.T(OperatingSystem.IsWindows() ? "Windows スタートアップ" : "サインイン時に起動");
-        AutoStartLabel.Text = startupLabel;
+        AutoStartLabel.Header = startupLabel;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AutoStartSwitch, startupLabel);
         ModeButton.IsEnabled = idle;
         ModeButton.Content = loc.T(ViewModel.IsPassive ? "通常に戻す" : "0-TX に切り替え");

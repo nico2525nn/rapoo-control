@@ -1,9 +1,24 @@
-# Rapoo VT9 Pro 4K
+# Rapoo Control
 
-Battery, DPI, polling rate, sensor, button, and profile control for the Rapoo
-VT9 Pro 4K on Windows and Linux. One C# (Uno Platform) app; no vendor software.
+Battery, DPI, polling rate, sensor, button, and profile control for Rapoo
+gaming mice on Windows and Linux. One C# (Uno Platform) app; no vendor software.
 
 <img src="docs/images/winui-overview.png" width="560" alt="Overview">
+
+## Supported mice
+
+The model list, PIDs, and per-model limits come from the official A HUB and
+RapooGameDev software. The header shows how far each mouse is trusted.
+
+| Level | Mice |
+|:--|:--|
+| Verified | VT9 Pro 4K |
+| Same protocol | VT9 Pro 4K Rev B, VT0 Pro 4K, VT0 Mini 4K, VT2 Pro 4K, V20/V30/V200 Pro 4K, VT9 Pro / VT9 Air / VT1 Pro / VT3 Pro HSDM, VT1 Pro MAX / VT1 Air MAX / VT3 Pro MAX HSDM (Rev A and B) |
+| Experimental | VT9 Pro, VT9 Pro Mini, VT9 Air Lite, V300 Pro (incl. 4K dongles); VT0–VT9, MAX, Air, V2, PRO V2, MAX V2, MASTER series (onboard profile 1, wheels not remappable) |
+| Recognised only | Telink / NearLink / WCH office mice (MT760, M360, C10, B10, M180, VT2 TL, VT7 Ultra NL, VT7SE, …) |
+
+Every write is read back. An experimental mouse whose settings do not decode
+as expected is treated as unsupported and never written.
 
 ## Download
 
@@ -23,11 +38,8 @@ VT9 Pro 4K on Windows and Linux. One C# (Uno Platform) app; no vendor software.
 - 0-TX mode sends nothing to the mouse; turn it off to change settings.
 - Quit the official Rapoo software first; two programs cannot share the mouse.
 - Firmware updates launch the official updater you select; this app never flashes firmware.
-- Linux needs access to `/dev/hidraw`:
-
-  ```udev
-  SUBSYSTEM=="hidraw", ATTRS{idVendor}=="24ae", MODE="0660", TAG+="uaccess"
-  ```
+- Linux needs access to `/dev/hidraw`; Settings shows a one-line udev rule
+  limited to the supported mice' PIDs.
 
 - Language: Settings, or `RAPOO_LANG=ja` on first launch.
 

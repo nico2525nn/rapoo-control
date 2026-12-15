@@ -71,6 +71,11 @@ public sealed partial class SensorPage : Page, IConfigPageActions
     {
         if (e.PropertyName is nameof(MainViewModel.CanConfigureDevice) or nameof(MainViewModel.DeviceGeneration))
         {
+            // A mouse that finishes connecting while the page is open fills it in.
+            if (!IsDirty && ViewModel.FreshSnapshot is { } fresh && _saved?.Generation != fresh.Generation)
+            {
+                Show(fresh);
+            }
             UpdateControls();
         }
     }
@@ -86,10 +91,9 @@ public sealed partial class SensorPage : Page, IConfigPageActions
     private void Show(Snapshot snapshot)
     {
         var sensor = snapshot.Sensor;
-        var debounce = snapshot.Opcodes.Gen == 2
-            ? Enumerable.Range(0, 33).Select(ms => new Choice(ms, $"{ms} ms")).ToArray()
-            : Protocol.DebounceSteps.Select((step, index) => new Choice(index, step.Label)).ToArray();
-        Select(LiftOff, Enumerable.Range(0, 11).Select(level => new Choice(level, $"{1 + level / 10.0:F1} mm")).ToArray(), sensor.LiftOff);
+        var debounce = Protocol.DebounceChoices(snapshot.Model.Debounce(snapshot.Opcodes)).Select(c => new Choice(c.Value, c.Label)).ToArray();
+        var lodBase = snapshot.Model.LiftOffBaseMm;
+        Select(LiftOff, Enumerable.Range(0, 11).Select(level => new Choice(level, $"{lodBase + level / 10.0:F1} mm")).ToArray(), sensor.LiftOff);
         Select(PressDebounce, debounce, sensor.PressDebounce);
         Select(ReleaseDebounce, debounce, sensor.ReleaseDebounce);
         Angle.Value = sensor.AngleDeg;
