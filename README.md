@@ -22,7 +22,7 @@ as expected is treated as unsupported and never written.
 
 ## Download
 
-[Releases](https://github.com/nico2525nn/rapoo-vt9pro-4k/releases) — extract and run `RapooControl(.exe)`.
+[Releases](https://github.com/nico2525nn/rapoo-control/releases) — extract and run `RapooControl(.exe)`.
 
 | Bundle | Requires |
 |:--|:--|

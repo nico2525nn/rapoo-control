@@ -1,5 +1,47 @@
 # Changelog
 
+## v2.0.0 — 2026-12-16
+
+The repository is now `nico2525nn/rapoo-control` (the old URL redirects).
+Settings and profiles stay where they were.
+
+### Added
+
+- Other Rapoo mice. The model list, PIDs, and per-model limits (DPI range and
+  step, polling rates, buttons) come from the official A HUB 1.0.19 and
+  RapooGameDev software: 118 models in three protocol families.
+  - **Verified**: VT9 Pro 4K.
+  - **Same protocol** (Realtek 4K/HSDM): VT9 Pro 4K Rev B, VT0/VT2 Pro 4K,
+    VT0 Mini 4K, V20/V30/V200 Pro 4K, HSDM and MAX HSDM models.
+  - **Experimental** (Nordic52/54): VT9 Pro, VT9 Pro Mini, VT9 Air Lite,
+    V300 Pro, and the VT MAX / Air / V2 / MASTER series (onboard profile 1;
+    the wheel is not remappable).
+  - Telink, NearLink, and WCH office mice are recognised and shown as
+    unsupported.
+- The Overview shows the connection and how far the mouse is trusted.
+- DPI: "XY 個別設定". X and Y are linked by default; the toggle turns on by
+  itself when the mouse already has different values.
+- The Linux udev rule in Settings covers every supported PID.
+
+### Safety
+
+- Before the first write to a mouse that is not Verified, its settings and
+  button table must decode to plausible values; otherwise the mouse is shown
+  as unsupported and nothing is written.
+- An endpoint that keeps failing to answer is dropped after three tries
+  instead of being probed every five seconds.
+- Factory reset is offered only for Verified mice.
+- A profile carries debounce only to a mouse with the same debounce encoding;
+  buttons it does not list keep their current action.
+
+### Changed
+
+- Windows 11 Settings layout: one card per setting with a description,
+  section headers, and a fixed page title with Reload and Apply.
+- Narrower navigation pane with the standard selection indicator; the DPI
+  icon now exists in Segoe Fluent Icons (it rendered as a box on Windows).
+- The window cannot be made smaller than 760 × 560 (scaled with the display).
+
 ## v1.7.0 — 2026-12-07
 
 ### Changed
