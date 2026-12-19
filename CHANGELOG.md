@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.1 — 2026-12-19
+
+### Fixed
+
+- Localization is now keyed instead of matching Japanese text. Every UI
+  string, dialog, tray item, dynamic format, and error message goes through
+  the English/Japanese catalogs, so editing a string can no longer make the
+  English UI silently fall back to Japanese. Missing keys and placeholder
+  mismatches fail tests instead of shipping.
+- The language choice is saved atomically and only applied after the save
+  succeeds; a failed save no longer switches the UI until the next restart.
+- Unknown device errors are shown as a generic localized message instead of
+  leaking untranslated exception text.
+- Onboard macro numbers and custom raw button bytes are preserved in both
+  languages.
+- The README screenshot shows the English UI, and the server documentation
+  is in English.
+
 ## v2.0.0 — 2026-12-16
 
 The repository is now `nico2525nn/rapoo-control` (the old URL redirects).
