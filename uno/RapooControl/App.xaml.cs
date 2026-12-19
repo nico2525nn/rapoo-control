@@ -3,6 +3,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 
@@ -23,7 +24,7 @@ public partial class App : Application
     {
         InitializeComponent();
         var smoke = Environment.GetEnvironmentVariable("RAPOO_SMOKE") == "1";
-        LocalizationService.Instance.Initialize();
+        LocalizationService.Instance.Initialize(persist: !smoke);
         DesktopPreferences.Current.Load();
         if (smoke)
         {
@@ -38,9 +39,9 @@ public partial class App : Application
                 Environment.Exit(0);
             }
         }
-        catch (IOException ex)
+        catch (Exception ex)
         {
-            ShowStartupError(ex.Message);
+            ShowStartupError(ex);
             Environment.Exit(1);
         }
 
@@ -176,12 +177,17 @@ public partial class App : Application
         }
     }
 
-    private static void ShowStartupError(string message)
+    private static void ShowStartupError(Exception exception)
     {
+        System.Diagnostics.Debug.WriteLine($"startup failed: {exception}");
+        var loc = LocalizationService.Instance;
+        var localized = exception is LocalizedException
+            ? loc.ErrorText(exception)
+            : loc.Get(StringKey.StartupFailed);
 #if WINDOWS
-        _ = MessageBoxW(IntPtr.Zero, message, "Rapoo Control", 0x00000010);
+        _ = MessageBoxW(IntPtr.Zero, localized, "Rapoo Control", 0x00000010);
 #else
-        Console.Error.WriteLine(message);
+        Console.Error.WriteLine(localized);
 #endif
     }
 

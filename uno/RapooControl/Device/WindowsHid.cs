@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -33,7 +32,7 @@ internal sealed partial class WindowsHid : IHidProvider
         var set = SetupDiGetClassDevsW(ref hidGuid, IntPtr.Zero, IntPtr.Zero, DigcfPresent | DigcfDeviceInterface);
         if (set == new IntPtr(-1))
         {
-            throw new Win32Exception();
+            throw new DeviceException(DeviceError.Io, $"Win32 error {Marshal.GetLastPInvokeError()}");
         }
         try
         {
@@ -138,7 +137,7 @@ internal sealed partial class WindowsHid : IHidProvider
                 ErrorSharingViolation => DeviceError.Busy,
                 ErrorAccessDenied => DeviceError.Permission,
                 _ => DeviceError.Io,
-            }, new Win32Exception(error).Message);
+            }, $"Win32 error {error}");
         }
         return new Device(handle, info, lease);
     }
@@ -153,7 +152,7 @@ internal sealed partial class WindowsHid : IHidProvider
             data.CopyTo(buffer, 0);
             if (!HidD_SetOutputReport(handle, buffer, buffer.Length))
             {
-                throw new DeviceException(DeviceError.Io, new Win32Exception().Message);
+                throw new DeviceException(DeviceError.Io, $"Win32 error {Marshal.GetLastPInvokeError()}");
             }
         }
 
@@ -163,7 +162,7 @@ internal sealed partial class WindowsHid : IHidProvider
             buffer[0] = reportId;
             return HidD_GetInputReport(handle, buffer, buffer.Length)
                 ? buffer
-                : throw new DeviceException(DeviceError.Io, new Win32Exception().Message);
+                : throw new DeviceException(DeviceError.Io, $"Win32 error {Marshal.GetLastPInvokeError()}");
         }
 
         public byte[]? Read(TimeSpan timeout)

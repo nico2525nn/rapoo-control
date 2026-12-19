@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 using RapooControl.Views;
@@ -9,10 +10,10 @@ namespace RapooControl;
 
 public sealed partial class MainPage : Page
 {
-    /// <summary>Japanese source titles; LocalizationService translates them.</summary>
-    private static readonly Dictionary<string, string> Titles = new()
+    private static readonly Dictionary<string, StringKey> Titles = new()
     {
-        ["overview"] = "概要", ["dpi"] = "DPI", ["sensor"] = "センサー", ["buttons"] = "ボタン", ["profiles"] = "プロファイル", ["settings"] = "設定",
+        ["overview"] = StringKey.Overview, ["dpi"] = StringKey.Dpi, ["sensor"] = StringKey.Sensor,
+        ["buttons"] = StringKey.Buttons, ["profiles"] = StringKey.Profiles, ["settings"] = StringKey.Settings,
     };
 
     private IConfigPageActions? _activeActions;
@@ -26,10 +27,14 @@ public sealed partial class MainPage : Page
     public MainPage()
     {
         InitializeComponent();
-        LocalizationService.Instance.LanguageChanged += (_, _) => UpdateTitle();
+        LocalizationService.Instance.LanguageChanged += (_, _) =>
+        {
+            UpdateTitle();
+            LocalizationService.Instance.ApplyTypography(this);
+        };
         Loaded += (_, _) =>
         {
-            LocalizationService.Instance.Apply(this);
+            LocalizationService.Instance.ApplyTypography(this);
             if (NavView.SelectedItem is null)
             {
                 NavView.SelectedItem = NavView.MenuItems[0];
@@ -47,7 +52,7 @@ public sealed partial class MainPage : Page
         }
     }
 
-    private void UpdateTitle() => PageTitle.Text = LocalizationService.Instance.T(Titles.GetValueOrDefault(_tag, "概要"));
+    private void UpdateTitle() => PageTitle.Text = LocalizationService.Instance.Get(Titles.GetValueOrDefault(_tag, StringKey.Overview));
 
     private void NavigateTo(string tag)
     {
@@ -76,9 +81,9 @@ public sealed partial class MainPage : Page
         }
         if (e.Content is FrameworkElement page)
         {
-            LocalizationService.Instance.Apply(page);
+            LocalizationService.Instance.ApplyTypography(page);
             // Uno realizes the page's visual tree after the Navigated event.
-            DispatcherQueue.TryEnqueue(() => LocalizationService.Instance.Apply(page));
+            DispatcherQueue.TryEnqueue(() => LocalizationService.Instance.ApplyTypography(page));
         }
         _activeActions = ContentFrame.Content as IConfigPageActions;
         if (_activeActions is not null)
@@ -129,7 +134,7 @@ public sealed partial class MainPage : Page
         }
         catch (Exception ex)
         {
-            ViewModel.SetError(ex.Message);
+            ViewModel.SetError(ex);
         }
         finally
         {

@@ -1,4 +1,5 @@
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.Services;
 
 namespace RapooControl.ViewModels;
@@ -18,7 +19,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly LocalizationService _loc = LocalizationService.Instance;
     private Action<Action> _post = action => action();
     private DeviceState _state;
-    private string? _error;
+    private LocalizedText? _error;
 
     public MainViewModel(DeviceService device)
     {
@@ -26,6 +27,7 @@ public sealed class MainViewModel : ObservableObject
         _state = device.State;
         Dpi = new DpiPageViewModel(this);
         device.StateChanged += state => _post(() => Apply(state));
+        _loc.LanguageChanged += (_, _) => RefreshLocalization();
     }
 
     public DeviceService Device { get; }
@@ -55,26 +57,26 @@ public sealed class MainViewModel : ObservableObject
     public Snapshot? FreshSnapshot => Device.Cached is { } cached && cached.Generation == DeviceGeneration && CanConfigureDevice ? cached : null;
 
     public string DeviceName => AttachedModel is { } model
-        ? model.Name + (IsDemoMode ? _loc.T(" (デモ)") : "")
-        : _loc.T("マウス未接続");
+        ? IsDemoMode ? _loc.Format(StringKey.DeviceNameDemo, model.Name) : model.Name
+        : _loc.Get(StringKey.NoMouseConnected);
 
-    public string LinkText => AttachedModel is { } model ? _loc.T(model.Link == Link.Wired ? "有線" : "無線") : "—";
+    public string LinkText => AttachedModel is { } model ? _loc.Get(model.Link == Link.Wired ? StringKey.Wired : StringKey.Wireless) : "—";
 
     public string SupportText => AttachedModel?.Support switch
     {
-        Support.Verified => _loc.T("動作確認済み"),
-        Support.Compatible => _loc.T("同一プロトコル"),
-        Support.Experimental => _loc.T("実験的サポート"),
-        Support.Unsupported => _loc.T("未対応"),
+        Support.Verified => _loc.Get(StringKey.SupportVerified),
+        Support.Compatible => _loc.Get(StringKey.SupportCompatible),
+        Support.Experimental => _loc.Get(StringKey.SupportExperimental),
+        Support.Unsupported => _loc.Get(StringKey.SupportUnsupported),
         null => "—",
         _ => throw new InvalidOperationException(),
     };
 
     public bool IsExperimental => AttachedModel?.Support == Support.Experimental;
 
-    public string ExperimentalMessage => _loc.T(AttachedModel?.Spec.Family == Family.Nordic54
-        ? "このマウスは公式ソフトの解析だけで対応しています。書き込みのたびに読み戻して確認します。編集できるのはオンボードプロファイル 1 です。"
-        : "このマウスは公式ソフトの解析だけで対応しています。書き込みのたびに読み戻して確認します。");
+    public string ExperimentalMessage => _loc.Get(AttachedModel?.Spec.Family == Family.Nordic54
+        ? StringKey.ExperimentalMessageProfile1
+        : StringKey.ExperimentalMessage);
 
     public string FirmwareText => Connected?.Firmware?.Mouse ?? "—";
 
@@ -102,26 +104,26 @@ public sealed class MainViewModel : ObservableObject
     public bool CanConfigureDevice => Connected is { Asleep: false, Battery: not null } && !IsPassive;
 
     public string BatteryText => Connected?.Battery is not { } battery
-        ? _loc.T("未取得")
-        : battery.Charging ? $"{battery.Percent}% · {_loc.T("充電中")}" : $"{battery.Percent}%";
+        ? _loc.Get(StringKey.BatteryUnavailable)
+        : _loc.Format(battery.Charging ? StringKey.BatteryCharging : StringKey.BatteryPercent, battery.Percent);
 
     public string TrayTooltip => $"{DeviceName} — {BatteryText}";
 
     public string ConnectionMessage => _state.Connection switch
     {
-        Connection.Searching { Error: DeviceError.Permission } => _loc.T(DeviceException.Describe(DeviceError.Permission)),
-        Connection.Searching { Error: { } error } => _loc.Format("デバイスエラー: {0}", _loc.Error(DeviceException.Describe(error))),
-        Connection.Searching => _loc.T(DeviceException.Describe(DeviceError.NotFound)),
-        Connection.Updating => _loc.T(DeviceException.Describe(DeviceError.Updating)),
-        Connection.Unsupported => _loc.T(DeviceException.Describe(DeviceError.Unsupported)),
-        Connection.Connected { Asleep: true } => _loc.T(DeviceException.Describe(DeviceError.Asleep)),
-        Connection.Connected { Battery: null } when !IsPassive => _loc.T("マウスからの応答を待っています。マウスを動かしてください。"),
+        Connection.Searching { Error: DeviceError.Permission } => _loc.DeviceErrorText(DeviceError.Permission),
+        Connection.Searching { Error: { } error } => _loc.Format(StringKey.DeviceErrorMessage, _loc.DeviceErrorText(error)),
+        Connection.Searching => _loc.DeviceErrorText(DeviceError.NotFound),
+        Connection.Updating => _loc.DeviceErrorText(DeviceError.Updating),
+        Connection.Unsupported => _loc.DeviceErrorText(DeviceError.Unsupported),
+        Connection.Connected { Asleep: true } => _loc.DeviceErrorText(DeviceError.Asleep),
+        Connection.Connected { Battery: null } when !IsPassive => _loc.Get(StringKey.WaitingForMouse),
         _ => string.Empty,
     };
 
     public bool HasConnectionMessage => ConnectionMessage.Length > 0;
 
-    public string SettingsNotice => IsPassive ? _loc.T(DeviceException.Describe(DeviceError.Locked)) : ConnectionMessage;
+    public string SettingsNotice => IsPassive ? _loc.DeviceErrorText(DeviceError.Locked) : ConnectionMessage;
 
     public string DpiNotice => SettingsNotice;
 
@@ -129,7 +131,7 @@ public sealed class MainViewModel : ObservableObject
 
     public bool HasError => _error is not null;
 
-    public string ErrorMessage => _error is null ? string.Empty : _loc.Error(_error);
+    public string ErrorMessage => _error is { } error ? _loc.Render(error) : string.Empty;
 
     /// <summary>Tray "refresh": a fresh read, errors surface in the header.</summary>
     public async Task RefreshAsync()
@@ -139,9 +141,9 @@ public sealed class MainViewModel : ObservableObject
             await Device.ReadAsync();
             ClearError();
         }
-        catch (DeviceException ex)
+        catch (Exception ex)
         {
-            SetError(ex.Message);
+            SetError(ex);
         }
     }
 
@@ -152,9 +154,9 @@ public sealed class MainViewModel : ObservableObject
         Dpi.RefreshLocalization();
     }
 
-    public void SetError(string message)
+    public void SetError(Exception exception)
     {
-        _error = message;
+        _error = _loc.ToLocalizedText(exception);
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(ErrorMessage));
     }

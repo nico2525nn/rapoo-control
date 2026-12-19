@@ -2,6 +2,7 @@
     x:Class="RapooControl.Views.SensorPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:RapooControl.Services"
     xmlns:controls="using:RapooControl.Controls"
     NavigationCacheMode="Required"
     Loaded="Page_Loaded"
@@ -9,54 +10,54 @@
 
     <ScrollViewer>
         <StackPanel Style="{StaticResource SettingsPageLayout}">
-            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="センサー" />
+            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" loc:Localize.TextKey="Sensor" />
 
-            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
+            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" />
             <TextBlock
                 AutomationProperties.LiveSetting="Polite"
                 Style="{StaticResource PageSubtitleStyle}"
-                Text="{x:Bind Feedback.Message, Mode=OneWay}" Tag="loc-skip"
+                Text="{x:Bind Feedback.Message, Mode=OneWay}"
                 Visibility="{x:Bind Feedback.HasMessage, Mode=OneWay}" />
 
             <ContentControl x:Name="Editor" HorizontalContentAlignment="Stretch" IsTabStop="False" Visibility="Collapsed">
                 <StackPanel Spacing="4">
-                    <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="トラッキング" />
-                    <controls:SettingsCard Header="リフトオフディスタンス" Description="マウスを持ち上げたときに追跡を止める高さです。">
-                        <ComboBox x:Name="LiftOff" MinWidth="160" AutomationProperties.Name="リフトオフディスタンス" DisplayMemberPath="Label" />
+                    <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="Tracking" />
+                    <controls:SettingsCard loc:Localize.HeaderKey="LiftOffDistance" loc:Localize.DescriptionKey="LiftOffDescription">
+                        <ComboBox x:Name="LiftOff" MinWidth="160" loc:Localize.AutomationNameKey="LiftOffDistance" DisplayMemberPath="Label" />
                     </controls:SettingsCard>
-                    <controls:SettingsCard Header="センサー角度" Description="カーソルの移動方向を補正します（-30 〜 30 度）。">
-                        <NumberBox x:Name="Angle" MinWidth="160" AutomationProperties.Name="センサー角度" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" />
+                    <controls:SettingsCard loc:Localize.HeaderKey="SensorAngle" loc:Localize.DescriptionKey="SensorAngleDescription">
+                        <NumberBox x:Name="Angle" MinWidth="160" loc:Localize.AutomationNameKey="SensorAngle" Minimum="-30" Maximum="30" SmallChange="1" SpinButtonPlacementMode="Compact" />
                     </controls:SettingsCard>
-                    <controls:SettingsCard Header="Motion Sync">
-                        <ToggleSwitch x:Name="MotionSync" AutomationProperties.Name="Motion Sync" />
+                    <controls:SettingsCard loc:Localize.HeaderKey="MotionSync">
+                        <ToggleSwitch x:Name="MotionSync" loc:Localize.AutomationNameKey="MotionSync" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
                     </controls:SettingsCard>
-                    <controls:SettingsCard Header="リップル補正">
-                        <ToggleSwitch x:Name="Ripple" AutomationProperties.Name="リップル補正" />
+                    <controls:SettingsCard loc:Localize.HeaderKey="RippleControl">
+                        <ToggleSwitch x:Name="Ripple" loc:Localize.AutomationNameKey="RippleControl" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
                     </controls:SettingsCard>
-                    <controls:SettingsCard Header="直線補正">
-                        <ToggleSwitch x:Name="Correction" AutomationProperties.Name="直線補正" />
+                    <controls:SettingsCard loc:Localize.HeaderKey="LinearCorrection">
+                        <ToggleSwitch x:Name="Correction" loc:Localize.AutomationNameKey="LinearCorrection" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
                     </controls:SettingsCard>
-                    <controls:SettingsCard Header="ガラス面モード">
-                        <ToggleSwitch x:Name="GlassMode" AutomationProperties.Name="ガラス面モード" />
+                    <controls:SettingsCard loc:Localize.HeaderKey="GlassSurfaceMode">
+                        <ToggleSwitch x:Name="GlassMode" loc:Localize.AutomationNameKey="GlassSurfaceMode" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
                     </controls:SettingsCard>
                 </StackPanel>
             </ContentControl>
 
             <StackPanel x:Name="PowerCard" Spacing="4" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="スイッチと電源" />
+                <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="SwitchesAndPower" />
                 <ContentControl x:Name="PowerEditor" HorizontalContentAlignment="Stretch" IsTabStop="False">
                     <StackPanel Spacing="4">
-                        <controls:SettingsCard Header="押下デバウンス" Description="ボタンを押したときのチャタリング防止時間です。">
-                            <ComboBox x:Name="PressDebounce" MinWidth="160" AutomationProperties.Name="押下デバウンス" DisplayMemberPath="Label" />
+                        <controls:SettingsCard loc:Localize.HeaderKey="PressDebounce" loc:Localize.DescriptionKey="PressDebounceDescription">
+                            <ComboBox x:Name="PressDebounce" MinWidth="160" loc:Localize.AutomationNameKey="PressDebounce" DisplayMemberPath="Label" />
                         </controls:SettingsCard>
-                        <controls:SettingsCard Header="解放デバウンス" Description="ボタンを離したときのチャタリング防止時間です。">
-                            <ComboBox x:Name="ReleaseDebounce" MinWidth="160" AutomationProperties.Name="解放デバウンス" DisplayMemberPath="Label" />
+                        <controls:SettingsCard loc:Localize.HeaderKey="ReleaseDebounce" loc:Localize.DescriptionKey="ReleaseDebounceDescription">
+                            <ComboBox x:Name="ReleaseDebounce" MinWidth="160" loc:Localize.AutomationNameKey="ReleaseDebounce" DisplayMemberPath="Label" />
                         </controls:SettingsCard>
-                        <controls:SettingsCard Header="スリープ時間（分）" Description="操作がないときにマウスがスリープするまでの時間です。">
-                            <NumberBox x:Name="SleepMinutes" MinWidth="160" AutomationProperties.Name="スリープ時間（分）" Minimum="2" Maximum="120" SmallChange="1" SpinButtonPlacementMode="Compact" />
+                        <controls:SettingsCard loc:Localize.HeaderKey="SleepTimeMinutes" loc:Localize.DescriptionKey="SleepTimeDescription">
+                            <NumberBox x:Name="SleepMinutes" MinWidth="160" loc:Localize.AutomationNameKey="SleepTimeMinutes" Minimum="2" Maximum="120" SmallChange="1" SpinButtonPlacementMode="Compact" />
                         </controls:SettingsCard>
-                        <controls:SettingsCard Header="LED 省電力">
-                            <ToggleSwitch x:Name="LedLowPower" AutomationProperties.Name="LED 省電力" />
+                        <controls:SettingsCard loc:Localize.HeaderKey="LedPowerSaving">
+                            <ToggleSwitch x:Name="LedLowPower" loc:Localize.AutomationNameKey="LedPowerSaving" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
                         </controls:SettingsCard>
                     </StackPanel>
                 </ContentControl>

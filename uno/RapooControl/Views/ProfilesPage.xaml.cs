@@ -3,6 +3,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 
@@ -30,7 +31,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
     public ProfilesPage()
     {
         InitializeComponent();
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         Feedback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PageFeedback.IsBusy))
@@ -38,6 +39,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
                 UpdateControls();
             }
         };
+        LocalizationService.Instance.LanguageChanged += (_, _) => UpdateControls();
     }
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
@@ -51,7 +53,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
     }
 
     public Task ReloadAsync() => CanReload
-        ? Feedback.RunAsync(ReadProfilesAsync, PageFeedback.Reloaded)
+        ? Feedback.RunAsync(ReadProfilesAsync, StringKey.Reloaded)
         : Task.CompletedTask;
 
     private async Task ReadProfilesAsync()
@@ -80,7 +82,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
     {
         if (!Feedback.IsBusy)
         {
-            Feedback.Message = string.Empty;
+            Feedback.Clear();
         }
         UpdateControls();
     }
@@ -92,19 +94,19 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
             return;
         }
 
-        var name = new TextBox { Header = "名前" };
-        var description = new TextBox { Header = "説明（任意）" };
+        var loc = LocalizationService.Instance;
+        var name = new TextBox { Header = loc.Get(StringKey.Name) };
+        var description = new TextBox { Header = loc.Get(StringKey.DescriptionOptional) };
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "プロファイルを保存",
+            Title = loc.Get(StringKey.SaveProfile),
             Content = new StackPanel { Spacing = 8, Children = { name, description } },
-            PrimaryButtonText = "保存",
+            PrimaryButtonText = loc.Get(StringKey.Save),
             IsPrimaryButtonEnabled = false,
-            CloseButtonText = "キャンセル",
+            CloseButtonText = loc.Get(StringKey.Cancel),
         };
         name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(name.Text);
-        LocalizationService.Instance.ApplyDialog(dialog);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || !ViewModel.CanConfigureDevice)
         {
             return;
@@ -115,7 +117,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
             var row = new PresetRow(await ViewModel.Device.SavePresetAsync(name.Text.Trim(), description.Text.Trim()));
             Presets.Insert(0, row);
             ProfilesList.SelectedItem = row;
-        }, "プロファイルを保存しました。");
+        }, StringKey.ProfileSaved);
     }
 
     public Task ApplyAsync()
@@ -130,7 +132,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
         {
             await ViewModel.Device.ApplyPresetAsync(generation, preset.Id);
             ProfilesList.SelectedItem = null;
-        }, PageFeedback.Applied);
+        }, StringKey.Applied);
     }
 
     private async void Delete_Click(object sender, RoutedEventArgs e)
@@ -141,16 +143,16 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
         }
 
         var preset = row.Preset;
+        var loc = LocalizationService.Instance;
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "プロファイルを削除しますか？",
+            Title = loc.Get(StringKey.DeleteProfileTitle),
             Content = preset.Name,
-            PrimaryButtonText = "削除",
-            CloseButtonText = "キャンセル",
+            PrimaryButtonText = loc.Get(StringKey.Delete),
+            CloseButtonText = loc.Get(StringKey.Cancel),
             DefaultButton = ContentDialogButton.Close,
         };
-        LocalizationService.Instance.ApplyDialog(dialog);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
             return;
@@ -159,7 +161,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
         {
             await ViewModel.Device.DeletePresetAsync(preset.Id);
             Presets.Remove(row);
-        }, "プロファイルを削除しました。");
+        }, StringKey.ProfileDeleted);
     }
 
     private void UpdateControls()

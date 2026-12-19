@@ -127,8 +127,7 @@ public sealed class ProtocolTests
         Assert.Multiple(() =>
         {
             Assert.That(shortcut.ToArray(), Is.EqualTo(new byte[] { 0x02, 0x00, 0x03, 0x15 }));
-            Assert.That(shortcut.LabelJa, Is.EqualTo("Ctrl + Shift + R"));
-            Assert.That(new ButtonAction(0x05, 0x00, 0x02, 0x00).LabelJa, Is.EqualTo("オンボードマクロ #3"));
+            Assert.That(Protocol.KeyCombo(shortcut.Modifiers, shortcut.Key), Is.EqualTo("Ctrl + Shift + R"));
             Assert.That(Protocol.Actions.Select(a => a.Raw.Type), Is.EqualTo(Protocol.Actions.Select(a => a.Type)));
         });
         var noLeft = Protocol.DefaultButtons(Wireless).Select(m => m.Action.IsLeftClick ? m with { Action = ButtonAction.Of("back") } : m).ToArray();

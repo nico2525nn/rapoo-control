@@ -12,6 +12,6 @@ public sealed partial class OverviewPage : Page
     {
         ViewModel = App.Instance.ViewModel;
         InitializeComponent();
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
     }
 }

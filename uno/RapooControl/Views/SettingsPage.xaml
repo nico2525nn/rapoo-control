@@ -2,6 +2,7 @@
     x:Class="RapooControl.Views.SettingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:RapooControl.Services"
     xmlns:controls="using:RapooControl.Controls"
     NavigationCacheMode="Required"
     Loaded="Page_Loaded"
@@ -9,65 +10,65 @@
 
     <ScrollViewer>
         <StackPanel Style="{StaticResource SettingsPageLayout}">
-            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="設定" />
+            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" loc:Localize.TextKey="Settings" />
 
-            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
+            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" />
             <TextBlock
                 AutomationProperties.LiveSetting="Polite"
                 Style="{StaticResource PageSubtitleStyle}"
-                Text="{x:Bind Feedback.Message, Mode=OneWay}" Tag="loc-skip"
+                Text="{x:Bind Feedback.Message, Mode=OneWay}"
                 Visibility="{x:Bind Feedback.HasMessage, Mode=OneWay}" />
 
-            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="デバイス" />
-            <controls:SettingsCard Header="マウス ファームウェア">
-                <TextBlock x:Name="MouseFirmware" Style="{StaticResource SettingsRowValueStyle}" IsTextSelectionEnabled="True" Text="—" Tag="loc-skip" />
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="Device" />
+            <controls:SettingsCard loc:Localize.HeaderKey="MouseFirmware">
+                <TextBlock x:Name="MouseFirmware" Style="{StaticResource SettingsRowValueStyle}" IsTextSelectionEnabled="True" Text="—" />
             </controls:SettingsCard>
-            <controls:SettingsCard Header="レシーバー ファームウェア">
-                <TextBlock x:Name="DongleFirmware" Style="{StaticResource SettingsRowValueStyle}" IsTextSelectionEnabled="True" Text="—" Tag="loc-skip" />
+            <controls:SettingsCard loc:Localize.HeaderKey="ReceiverFirmware">
+                <TextBlock x:Name="DongleFirmware" Style="{StaticResource SettingsRowValueStyle}" IsTextSelectionEnabled="True" Text="—" />
             </controls:SettingsCard>
-            <controls:SettingsCard x:Name="FirmwareUpdateRow" Header="ファームウェア更新" Description="更新は公式ソフトで行います。その間このアプリはマウスを解放します。">
+            <controls:SettingsCard x:Name="FirmwareUpdateRow" loc:Localize.HeaderKey="FirmwareUpdate" loc:Localize.DescriptionKey="FirmwareUpdateDescription">
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="UpdaterButton" Click="OpenUpdater_Click" Content="公式ソフトを開く" />
-                    <Button x:Name="BrowseButton" Click="BrowseUpdater_Click" Content="ファイルを選択" />
+                    <Button x:Name="UpdaterButton" Click="OpenUpdater_Click" loc:Localize.ContentKey="OpenOfficialSoftware" />
+                    <Button x:Name="BrowseButton" Click="BrowseUpdater_Click" loc:Localize.ContentKey="ChooseFile" />
                 </StackPanel>
             </controls:SettingsCard>
-            <controls:SettingsCard Header="マウスの初期化" Description="DPI、センサー、ボタンなど、マウス本体の設定が工場出荷時の状態に戻ります。">
-                <Button x:Name="ResetButton" Click="FactoryReset_Click" Content="工場出荷時設定に戻す" />
+            <controls:SettingsCard loc:Localize.HeaderKey="ResetMouse" loc:Localize.DescriptionKey="ResetMouseDescription">
+                <Button x:Name="ResetButton" Click="FactoryReset_Click" loc:Localize.ContentKey="RestoreFactoryDefaults" />
             </controls:SettingsCard>
 
-            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="アプリ" />
-            <controls:SettingsCard Header="言語">
-                <ComboBox x:Name="LanguageCombo" MinWidth="160" AutomationProperties.Name="言語" SelectionChanged="LanguageCombo_SelectionChanged">
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="App" />
+            <controls:SettingsCard loc:Localize.HeaderKey="Language">
+                <ComboBox x:Name="LanguageCombo" MinWidth="160" loc:Localize.AutomationNameKey="Language" SelectionChanged="LanguageCombo_SelectionChanged">
                     <ComboBoxItem Content="English" Tag="en" />
                     <ComboBoxItem Content="日本語" Tag="ja" />
                 </ComboBox>
             </controls:SettingsCard>
-            <controls:SettingsCard x:Name="CloseToTrayRow" Header="閉じたらトレイに格納">
-                <ToggleSwitch x:Name="CloseToTraySwitch" AutomationProperties.Name="閉じたらトレイに格納" Toggled="CloseToTray_Toggled" />
+            <controls:SettingsCard x:Name="CloseToTrayRow" loc:Localize.HeaderKey="MinimizeToTrayOnClose">
+                <ToggleSwitch x:Name="CloseToTraySwitch" loc:Localize.AutomationNameKey="MinimizeToTrayOnClose" Toggled="CloseToTray_Toggled" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
             </controls:SettingsCard>
-            <controls:SettingsCard x:Name="AutoStartLabel" Header="Windows スタートアップ" Tag="loc-skip">
-                <ToggleSwitch x:Name="AutoStartSwitch" AutomationProperties.Name="Windows スタートアップ" Toggled="AutoStart_Toggled" />
+            <controls:SettingsCard x:Name="AutoStartLabel" loc:Localize.HeaderKey="StartWithWindows">
+                <ToggleSwitch x:Name="AutoStartSwitch" loc:Localize.AutomationNameKey="StartWithWindows" Toggled="AutoStart_Toggled" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
             </controls:SettingsCard>
-            <controls:SettingsCard x:Name="StartHiddenRow" Header="スタートアップ時にトレイへ格納">
-                <ToggleSwitch x:Name="StartHiddenSwitch" AutomationProperties.Name="スタートアップ時にトレイへ格納" Toggled="StartHidden_Toggled" />
+            <controls:SettingsCard x:Name="StartHiddenRow" loc:Localize.HeaderKey="StartInNotificationArea">
+                <ToggleSwitch x:Name="StartHiddenSwitch" loc:Localize.AutomationNameKey="StartInNotificationArea" Toggled="StartHidden_Toggled" loc:Localize.OnContentKey="On" loc:Localize.OffContentKey="Off" />
             </controls:SettingsCard>
 
-            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="接続と動作" />
-            <controls:SettingsCard Header="ゲーム優先モード（0-TX）" Description="0-TX 中はマウスへの読み書きを停止します。設定を変更するには通常に戻してください。">
-                <Button x:Name="ModeButton" Click="PollingMode_Click" Tag="loc-skip" />
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="ConnectionAndBehavior" />
+            <controls:SettingsCard loc:Localize.HeaderKey="GamePriorityMode" loc:Localize.DescriptionKey="PassiveModeDescription">
+                <Button x:Name="ModeButton" Click="PollingMode_Click" />
             </controls:SettingsCard>
-            <controls:SettingsCard Header="デモモード" Description="マウスの代わりにシミュレーターに接続します。">
-                <Button x:Name="DemoButton" Click="DemoMode_Click" Tag="loc-skip" />
+            <controls:SettingsCard loc:Localize.HeaderKey="DemoMode" loc:Localize.DescriptionKey="DemoModeDescription">
+                <Button x:Name="DemoButton" Click="DemoMode_Click" />
             </controls:SettingsCard>
 
             <StackPanel x:Name="UdevCard" Spacing="4" Visibility="Collapsed">
-                <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="udev 設定" />
+                <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="UdevSetup" />
                 <Border Style="{StaticResource CardBorderStyle}">
                     <StackPanel Spacing="12">
-                        <TextBlock Style="{StaticResource PageSubtitleStyle}" Text="Linux の /dev/hidraw にアクセスするには、以下の udev ルールを適用してください。" />
+                        <TextBlock Style="{StaticResource PageSubtitleStyle}" loc:Localize.TextKey="UdevDescription" />
                         <TextBox x:Name="UdevCommandBox" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
-                        <Button HorizontalAlignment="Left" Click="CopyUdev_Click" Content="コピー" />
-                        <TextBlock x:Name="UdevFeedback" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
+                        <Button HorizontalAlignment="Left" Click="CopyUdev_Click" loc:Localize.ContentKey="Copy" />
+                        <TextBlock x:Name="UdevFeedback" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>
             </StackPanel>

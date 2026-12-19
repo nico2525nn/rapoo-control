@@ -8,6 +8,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.ViewModels;
 using WinRT.Interop;
 
@@ -46,18 +47,18 @@ public sealed partial class DesktopIntegration : IDisposable
 
         var loc = LocalizationService.Instance;
         var menu = new MenuFlyout();
-        _batteryItem = new MenuFlyoutItem { IsEnabled = false, Text = "Battery" };
+        _batteryItem = new MenuFlyoutItem { IsEnabled = false, Text = loc.Get(StringKey.Battery) };
         menu.Items.Add(_batteryItem);
         menu.Items.Add(new MenuFlyoutSeparator());
 
         _openItem = new MenuFlyoutItem
         {
-            Text = loc.T("Rapoo Control を開く"),
+            Text = loc.Get(StringKey.OpenRapooControl),
             Command = new RelayCommand(ShowWindow),
         };
         _reloadItem = new MenuFlyoutItem
         {
-            Text = loc.T("再読み込み"),
+            Text = loc.Get(StringKey.Reload),
             Command = new RelayCommand(() => _ = _viewModel.RefreshAsync()),
         };
         menu.Items.Add(_openItem);
@@ -66,22 +67,22 @@ public sealed partial class DesktopIntegration : IDisposable
 
         _normalItem = new ToggleMenuFlyoutItem
         {
-            Text = loc.T("通常モード"),
+            Text = loc.Get(StringKey.NormalMode),
             Command = new RelayCommand(() => _ = SetModeAsync(PollingMode.Normal)),
         };
         _lowItem = new ToggleMenuFlyoutItem
         {
-            Text = loc.T("低頻度モード"),
+            Text = loc.Get(StringKey.LowFrequencyMode),
             Command = new RelayCommand(() => _ = SetModeAsync(PollingMode.LowFrequency)),
         };
         _passiveItem = new ToggleMenuFlyoutItem
         {
-            Text = loc.T("0-TX (完全受動)"),
+            Text = loc.Get(StringKey.PassiveMode),
             Command = new RelayCommand(() => _ = SetModeAsync(PollingMode.Passive)),
         };
         _demoItem = new ToggleMenuFlyoutItem
         {
-            Text = loc.T("デモモード"),
+            Text = loc.Get(StringKey.DemoMode),
             Command = new RelayCommand(() => _ = ToggleDemoAsync()),
         };
         menu.Items.Add(_normalItem);
@@ -92,7 +93,7 @@ public sealed partial class DesktopIntegration : IDisposable
 
         _autoStartItem = new ToggleMenuFlyoutItem
         {
-            Text = loc.T("Windows スタートアップ"),
+            Text = loc.Get(StringKey.StartWithWindows),
             Command = new RelayCommand(() =>
             {
                 if (Environment.GetEnvironmentVariable("RAPOO_SMOKE") == "1")
@@ -106,7 +107,7 @@ public sealed partial class DesktopIntegration : IDisposable
         };
         _quitItem = new MenuFlyoutItem
         {
-            Text = loc.T("終了"),
+            Text = loc.Get(StringKey.Quit),
             Command = new RelayCommand(Quit),
         };
         menu.Items.Add(_autoStartItem);
@@ -142,6 +143,7 @@ public sealed partial class DesktopIntegration : IDisposable
 
         viewModel.PropertyChanged += OnViewModelChanged;
         DesktopPreferences.Current.Changed += OnPreferencesChanged;
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         window.AppWindow.Closing += OnClosing;
         if (Environment.GetEnvironmentVariable("RAPOO_SMOKE") != "1")
         {
@@ -208,6 +210,7 @@ public sealed partial class DesktopIntegration : IDisposable
             _viewModel.PropertyChanged -= OnViewModelChanged;
         }
         DesktopPreferences.Current.Changed -= OnPreferencesChanged;
+        LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
 
         var onUiThread = _dispatcher?.HasThreadAccess == true;
         if (onUiThread && _window is not null)
@@ -247,6 +250,9 @@ public sealed partial class DesktopIntegration : IDisposable
         RunOnUiThread(() => UpdateTray());
 
     private void OnPreferencesChanged(object? sender, EventArgs e) =>
+        RunOnUiThread(() => UpdateTray(force: true));
+
+    private void OnLanguageChanged(object? sender, EventArgs e) =>
         RunOnUiThread(() => UpdateTray(force: true));
 
     private void RunOnUiThread(Action action)
@@ -291,7 +297,7 @@ public sealed partial class DesktopIntegration : IDisposable
         {
             _tray?.ShowNotification(
                 "Rapoo Control",
-                LocalizationService.Instance.T("通知領域で実行中です。トレイアイコンをクリックすると再表示します。"),
+                LocalizationService.Instance.Get(StringKey.TrayHint),
                 H.NotifyIcon.Core.NotificationIcon.Info);
         }
         catch (Exception ex)
@@ -350,44 +356,44 @@ public sealed partial class DesktopIntegration : IDisposable
         var loc = LocalizationService.Instance;
         if (_batteryItem is not null)
         {
-            _batteryItem.Text = $"{loc.T("バッテリー")}: {_viewModel.BatteryText}";
+            _batteryItem.Text = loc.Format(StringKey.TrayBattery, _viewModel.BatteryText);
         }
         if (_openItem is not null)
         {
-            _openItem.Text = loc.T("Rapoo Control を開く");
+            _openItem.Text = loc.Get(StringKey.OpenRapooControl);
         }
         if (_reloadItem is not null)
         {
-            _reloadItem.Text = loc.T("再読み込み");
+            _reloadItem.Text = loc.Get(StringKey.Reload);
         }
         if (_normalItem is not null)
         {
-            _normalItem.Text = loc.T("通常モード");
+            _normalItem.Text = loc.Get(StringKey.NormalMode);
             _normalItem.IsChecked = _viewModel.Mode == PollingMode.Normal;
         }
         if (_lowItem is not null)
         {
-            _lowItem.Text = loc.T("低頻度モード");
+            _lowItem.Text = loc.Get(StringKey.LowFrequencyMode);
             _lowItem.IsChecked = _viewModel.Mode == PollingMode.LowFrequency;
         }
         if (_passiveItem is not null)
         {
-            _passiveItem.Text = loc.T("0-TX (完全受動)");
+            _passiveItem.Text = loc.Get(StringKey.PassiveMode);
             _passiveItem.IsChecked = _viewModel.Mode == PollingMode.Passive;
         }
         if (_demoItem is not null)
         {
-            _demoItem.Text = loc.T("デモモード");
+            _demoItem.Text = loc.Get(StringKey.DemoMode);
             _demoItem.IsChecked = _viewModel.IsDemoMode;
         }
         if (_autoStartItem is not null)
         {
-            _autoStartItem.Text = loc.T("Windows スタートアップ");
+            _autoStartItem.Text = loc.Get(StringKey.StartWithWindows);
             _autoStartItem.IsChecked = DesktopPreferences.Current.AutoStart;
         }
         if (_quitItem is not null)
         {
-            _quitItem.Text = loc.T("終了");
+            _quitItem.Text = loc.Get(StringKey.Quit);
         }
     }
 
@@ -403,9 +409,9 @@ public sealed partial class DesktopIntegration : IDisposable
             {
                 await action(viewModel);
             }
-            catch (DeviceException ex)
+            catch (Exception ex)
             {
-                viewModel.SetError(ex.Message);
+                viewModel.SetError(ex);
             }
         }
         UpdateTray(force: true);

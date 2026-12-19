@@ -19,7 +19,7 @@ Settings and profiles stay where they were.
   - Telink, NearLink, and WCH office mice are recognised and shown as
     unsupported.
 - The Overview shows the connection and how far the mouse is trusted.
-- DPI: "XY 個別設定". X and Y are linked by default; the toggle turns on by
+- DPI: separate X/Y DPI. X and Y are linked by default; the toggle turns on by
   itself when the mouse already has different values.
 - The Linux udev rule in Settings covers every supported PID.
 

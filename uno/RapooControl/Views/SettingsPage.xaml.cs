@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 
@@ -11,6 +12,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
 {
     private bool _languageReady;
     private bool _trayPrefsReady;
+    private bool _udevCopied;
 
     /// <summary>Only the mice the app can configure, so keyboards and other Rapoo devices stay root-only.</summary>
     private static readonly string UdevInstallCommand =
@@ -29,7 +31,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
     public SettingsPage()
     {
         InitializeComponent();
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         Feedback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PageFeedback.IsBusy))
@@ -39,6 +41,11 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         };
         LanguageCombo.SelectedIndex = LocalizationService.Instance.IsJapanese ? 1 : 0;
         LanguageCombo.DropDownClosed += LanguageCombo_DropDownClosed;
+        LocalizationService.Instance.LanguageChanged += (_, _) =>
+        {
+            UpdateControls();
+            RefreshUdevFeedback();
+        };
         _languageReady = true;
         DesktopPreferences.Current.Load();
         ApplyPreferencesToControls();
@@ -58,7 +65,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
     {
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         // Firmware support is a Windows capability, independent of the tray.
         FirmwareUpdateRow.Visibility = OperatingSystem.IsWindows()
             ? Visibility.Visible
@@ -87,15 +94,20 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
             package.SetText(UdevCommandBox.Text);
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-            UdevFeedback.Text = LocalizationService.Instance.T("udev 設定コマンドをコピーしました。");
-            UdevFeedback.Visibility = Visibility.Visible;
+            _udevCopied = true;
         }
         catch
         {
-            UdevFeedback.Text = UdevCommandBox.Text;
-            UdevFeedback.Visibility = Visibility.Visible;
+            _udevCopied = false;
         }
+        RefreshUdevFeedback();
+        UdevFeedback.Visibility = Visibility.Visible;
     }
+
+    private void RefreshUdevFeedback() =>
+        UdevFeedback.Text = _udevCopied
+            ? LocalizationService.Instance.Get(StringKey.UdevCommandCopied)
+            : UdevCommandBox.Text;
 
     private void CloseToTray_Toggled(object sender, RoutedEventArgs e)
     {
@@ -106,7 +118,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         if (!DesktopPreferences.Current.SetCloseToTray(CloseToTraySwitch.IsOn))
         {
             ApplyPreferencesToControls();
-            Feedback.Message = LocalizationService.Instance.T("トレイ設定を保存できませんでした。");
+            Feedback.Show(StringKey.TraySettingSaveFailed);
         }
     }
 
@@ -119,7 +131,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         if (!DesktopPreferences.Current.SetAutoStart(AutoStartSwitch.IsOn))
         {
             ApplyPreferencesToControls();
-            Feedback.Message = LocalizationService.Instance.T("スタートアップ設定を保存できませんでした。");
+            Feedback.Show(StringKey.StartupSettingSaveFailed);
         }
     }
 
@@ -132,7 +144,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         if (!DesktopPreferences.Current.SetStartHidden(StartHiddenSwitch.IsOn))
         {
             ApplyPreferencesToControls();
-            Feedback.Message = LocalizationService.Instance.T("スタートアップ設定を保存できませんでした。");
+            Feedback.Show(StringKey.StartupSettingSaveFailed);
         }
     }
 
@@ -144,7 +156,8 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
 
     private void ApplyLanguageSelection()
     {
-        if (!_languageReady || LanguageCombo.SelectedItem is not ComboBoxItem { Tag: string language })
+        if (!_languageReady || LanguageCombo.SelectedItem is not ComboBoxItem { Tag: string tag } ||
+            !AppLanguageExtensions.TryParse(tag, out var language))
         {
             return;
         }
@@ -153,20 +166,27 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         {
             return;
         }
-        var saved = localization.SetLanguage(language);
+        if (!localization.SetLanguage(language))
+        {
+            // The UI stayed in the old language; put the picker back to match.
+            _languageReady = false;
+            LanguageCombo.SelectedIndex = localization.IsJapanese ? 1 : 0;
+            _languageReady = true;
+            Feedback.Show(StringKey.LanguageSettingSaveFailed);
+            return;
+        }
+        _udevCopied = false;
         UdevFeedback.Visibility = Visibility.Collapsed;
-        localization.Apply(App.Instance.MainWindow?.Content);
-        ViewModel.RefreshLocalization();
         UpdateControls();
-        Feedback.Message = saved
-            ? language == "ja" ? "言語を日本語に変更しました。" : "Language changed to English."
-            : localization.T("言語設定を保存できませんでした。");
+        Feedback.Show(language == AppLanguage.Japanese
+            ? StringKey.LanguageChangedToJapanese
+            : StringKey.LanguageChangedToEnglish);
     }
 
     private void DeviceStatusChanged(object? sender, PropertyChangedEventArgs e) => UpdateControls();
 
     public Task ReloadAsync() => CanReload
-        ? Feedback.RunAsync(ViewModel.Device.ReadAsync, PageFeedback.Reloaded)
+        ? Feedback.RunAsync(ViewModel.Device.ReadAsync, StringKey.Reloaded)
         : Task.CompletedTask;
 
     public Task ApplyAsync() => Task.CompletedTask;
@@ -176,13 +196,13 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         var restore = ViewModel.IsPassive;
         await Feedback.RunAsync(
             () => ViewModel.Device.SetModeAsync(restore ? PollingMode.Normal : PollingMode.Passive),
-            restore ? "通常モードに戻しました。" : "0-TX モードに切り替えました。");
+            restore ? StringKey.NormalModeRestored : StringKey.PassiveModeEnabled);
     }
 
     private async void DemoMode_Click(object sender, RoutedEventArgs e)
     {
         var enable = !ViewModel.IsDemoMode;
-        await Feedback.RunAsync(() => ViewModel.Device.SetDemoAsync(enable), enable ? "デモモードを開始しました。" : "デモモードを終了しました。");
+        await Feedback.RunAsync(() => ViewModel.Device.SetDemoAsync(enable), enable ? StringKey.DemoModeStarted : StringKey.DemoModeEnded);
     }
 
     private void OpenUpdater_Click(object sender, RoutedEventArgs e) => BrowseUpdater_Click(sender, e);
@@ -194,16 +214,16 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             return;
         }
 
+        var loc = LocalizationService.Instance;
         var confirmation = new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = "マウスを初期化しますか？",
-            Content = "DPI、センサー、ボタンなど、マウス本体の設定が工場出荷時の状態に戻ります。",
-            PrimaryButtonText = "初期化",
-            CloseButtonText = "キャンセル",
+            Title = loc.Get(StringKey.FactoryResetTitle),
+            Content = loc.Get(StringKey.ResetMouseDescription),
+            PrimaryButtonText = loc.Get(StringKey.Reset),
+            CloseButtonText = loc.Get(StringKey.Cancel),
             DefaultButton = ContentDialogButton.Close,
         };
-        LocalizationService.Instance.ApplyDialog(confirmation);
         var generation = ViewModel.DeviceGeneration;
         if (await confirmation.ShowAsync() != ContentDialogResult.Primary ||
             !ViewModel.CanConfigureDevice)
@@ -211,20 +231,20 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             return;
         }
 
-        await Feedback.RunAsync(() => ViewModel.Device.FactoryResetAsync(generation), "工場出荷時設定に戻しました。");
+        await Feedback.RunAsync(() => ViewModel.Device.FactoryResetAsync(generation), StringKey.FactoryResetCompleted);
     }
 
     private void UpdateControls()
     {
         var idle = !Feedback.IsBusy;
         var loc = LocalizationService.Instance;
-        var startupLabel = loc.T(OperatingSystem.IsWindows() ? "Windows スタートアップ" : "サインイン時に起動");
-        AutoStartLabel.Header = startupLabel;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AutoStartSwitch, startupLabel);
+        var startupKey = OperatingSystem.IsWindows() ? StringKey.StartWithWindows : StringKey.StartAtSignIn;
+        Localize.SetHeaderKey(AutoStartLabel, startupKey);
+        Localize.SetAutomationNameKey(AutoStartSwitch, startupKey);
         ModeButton.IsEnabled = idle;
-        ModeButton.Content = loc.T(ViewModel.IsPassive ? "通常に戻す" : "0-TX に切り替え");
+        ModeButton.Content = loc.Get(ViewModel.IsPassive ? StringKey.ReturnToNormal : StringKey.SwitchToPassive);
         DemoButton.IsEnabled = idle;
-        DemoButton.Content = LocalizationService.Instance.T(ViewModel.IsDemoMode ? "終了" : "開始");
+        DemoButton.Content = loc.Get(ViewModel.IsDemoMode ? StringKey.Stop : StringKey.Start);
         UpdaterButton.IsEnabled = BrowseButton.IsEnabled = idle;
         ResetButton.IsEnabled = idle && ViewModel.CanConfigureDevice;
         MouseFirmware.Text = ViewModel.FirmwareText;

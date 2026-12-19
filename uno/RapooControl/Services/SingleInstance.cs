@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using RapooControl.Localization;
 
 namespace RapooControl.Services;
 
@@ -42,7 +43,7 @@ public sealed class SingleInstance : IDisposable
                 }
                 if (DateTime.UtcNow > deadline)
                 {
-                    throw new IOException("別の Rapoo Control が起動していますが、応答しません。タスクマネージャーで終了してから再試行してください。", ex);
+                    throw new LocalizedException(StringKey.SingleInstanceNotResponding, ex);
                 }
                 Thread.Sleep(150);
             }

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 
@@ -14,10 +15,10 @@ public sealed class ButtonAssignment(ButtonSlot slot, ButtonAction action) : INo
 
     public ButtonSlot Slot { get; } = slot;
     public ButtonAction Action { get; } = action;
-    public string Name => Loc.IsJapanese ? Slot.NameJa : Slot.NameEn;
+    public string Name => Loc.ButtonName(Slot);
     public string ActionLabel => Loc.ActionLabel(Action);
-    public string EditLabel => Loc.Format("{0}を変更", Name);
-    public string ChangeLabel => Loc.T("変更");
+    public string EditLabel => Loc.Format(StringKey.ChangeButton, Name);
+    public string ChangeLabel => Loc.Get(StringKey.Change);
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -45,7 +46,7 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
     public ButtonsPage()
     {
         InitializeComponent();
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         Feedback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PageFeedback.IsBusy))
@@ -53,11 +54,19 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
                 UpdateControls();
             }
         };
+        LocalizationService.Instance.LanguageChanged += (_, _) =>
+        {
+            foreach (var assignment in Assignments)
+            {
+                assignment.RefreshLocalization();
+            }
+            UpdateControls();
+        };
     }
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
     {
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         foreach (var assignment in Assignments)
         {
             assignment.RefreshLocalization();
@@ -94,11 +103,11 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
     }
 
     public Task ReloadAsync() => CanReload
-        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ReadAsync()), PageFeedback.Reloaded)
+        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ReadAsync()), StringKey.Reloaded)
         : Task.CompletedTask;
 
     public Task ApplyAsync() => CanApply && _saved is { } saved
-        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ApplyAsync(saved.Generation, new Changes(Buttons: Assignments.Select(a => new ButtonMapping(a.Slot, a.Action)).ToArray()))), PageFeedback.Applied)
+        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ApplyAsync(saved.Generation, new Changes(Buttons: Assignments.Select(a => new ButtonMapping(a.Slot, a.Action)).ToArray()))), StringKey.Applied)
         : Task.CompletedTask;
 
     private void Show(Snapshot snapshot)
@@ -141,7 +150,7 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
         {
             SetDraft(slot, ButtonAction.Of(slot.DefaultType));
         }
-        Feedback.Message = _draft.Count == 0 ? PageFeedback.NoChanges : string.Empty;
+        if (_draft.Count == 0) { Feedback.Show(StringKey.NoChanges); } else { Feedback.Clear(); }
         ShowDraft();
     }
 
@@ -155,11 +164,11 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
         var loc = LocalizationService.Instance;
         var current = assignment.Action;
         var choices = Protocol.Actions.Select(a => new Choice(a.Type, loc.ActionLabel(a.Raw)))
-            .Append(new Choice("keyboard", loc.T("キーボード"))).ToArray();
+            .Append(new Choice("keyboard", loc.Get(StringKey.Keyboard))).ToArray();
         var actions = new ComboBox
         {
-            Header = "アクション",
-            PlaceholderText = "アクションを選択",
+            Header = loc.Get(StringKey.Action),
+            PlaceholderText = loc.Get(StringKey.SelectAction),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = choices,
             DisplayMemberPath = nameof(Choice.Label),
@@ -168,7 +177,7 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
         var keyList = KeyChoices(current);
         var keys = new ComboBox
         {
-            Header = "キー",
+            Header = loc.Get(StringKey.Key),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = keyList,
             DisplayMemberPath = nameof(Key.Name),
@@ -185,10 +194,9 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
             XamlRoot = XamlRoot,
             Title = assignment.Name,
             Content = new StackPanel { Spacing = 8, Children = { actions, keyboard } },
-            PrimaryButtonText = "保存",
-            CloseButtonText = "キャンセル",
+            PrimaryButtonText = loc.Get(StringKey.Save),
+            CloseButtonText = loc.Get(StringKey.Cancel),
         };
-        loc.ApplyDialog(dialog);
 
         KeyModifiers Chosen() => modifiers.Where(m => m.IsChecked == true).Aggregate(KeyModifiers.None, (all, m) => all | (KeyModifiers)m.Tag);
 
@@ -214,7 +222,7 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
             return;
         }
         SetDraft(assignment.Slot, choice.Type == "keyboard" ? ButtonAction.Keyboard(Chosen(), ((Key)keys.SelectedItem).Code) : ButtonAction.Of(choice.Type));
-        Feedback.Message = _draft.Count == 0 ? PageFeedback.NoChanges : string.Empty;
+        if (_draft.Count == 0) { Feedback.Show(StringKey.NoChanges); } else { Feedback.Clear(); }
         ShowDraft();
     }
 
@@ -222,7 +230,7 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
     private static List<Key> KeyChoices(ButtonAction current)
     {
         var keys = Protocol.Keys.Select(k => new Key(k.Code, k.Name))
-            .Prepend(new Key(0, LocalizationService.Instance.T("なし（修飾キーのみ）"))).ToList();
+            .Prepend(new Key(0, LocalizationService.Instance.Get(StringKey.NoneModifiersOnly))).ToList();
         if (keys.All(k => k.Code != current.Key))
         {
             keys.Add(new Key(current.Key, Protocol.KeyName(current.Key)));

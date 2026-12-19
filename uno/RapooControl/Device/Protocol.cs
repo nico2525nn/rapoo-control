@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Globalization;
+using RapooControl.Localization;
 
 namespace RapooControl.Device;
 
@@ -23,33 +24,17 @@ public enum DeviceError
     Unsupported,
 }
 
+/// <summary>
+/// A device failure. The user-visible sentence is chosen by
+/// <see cref="Error"/> in the localization catalogs; <see cref="Detail"/> is a
+/// language-neutral technical suffix (status codes, ranges, model names).
+/// </summary>
 public class DeviceException(DeviceError error, string? detail = null)
-    : Exception(detail is null ? Describe(error) : $"{Describe(error)} ({detail})")
+    : Exception(detail is null ? $"Device error: {error}" : $"Device error: {error} ({detail})")
 {
     public DeviceError Error { get; } = error;
 
-    /// <summary>Japanese source text; LocalizationService translates it.</summary>
-    public static string Describe(DeviceError error) => error switch
-    {
-        DeviceError.NotFound => "マウスが接続されていません。レシーバーまたは USB ケーブルを確認してください。",
-        DeviceError.Asleep => "マウスがスリープ中です。マウスを動かして復帰させてください。",
-        DeviceError.Busy => "別のアプリがマウスを使用中です。公式ソフトなどを終了してから再試行してください。",
-        DeviceError.Permission => OperatingSystem.IsLinux()
-            ? "hidraw へのアクセス権限がありません。「設定」の udev 設定を確認してください。"
-            : "HID デバイスへのアクセス権限がありません。",
-        DeviceError.Ambiguous => "同型のマウスが複数接続されています。1台だけ接続して再試行してください。",
-        DeviceError.DeviceChanged => "接続先が変わりました。設定を再読み込みしてください。",
-        DeviceError.ResultUnknown => "コマンドは送信されましたが、結果を確認できませんでした。設定を再読み込みしてください。",
-        DeviceError.Partial => "設定の一部だけが書き込まれました。設定を再読み込みしてください。",
-        DeviceError.Locked => "0-TX モード中です。変更するには「設定」で通常に戻してください。",
-        DeviceError.Updating => "ファームウェア更新中です。",
-        DeviceError.MissingLeftClick => "操作不能を防ぐため、少なくとも1つの物理ボタンに「左クリック」を残す必要があります。先に別のボタンへ左クリックを割り当ててください。",
-        DeviceError.VerifyFailed => "設定の反映を確認できませんでした。設定を再読み込みしてください。",
-        DeviceError.Invalid => "設定値が範囲外です。",
-        DeviceError.Io => "デバイス通信エラー",
-        DeviceError.Unsupported => "このマウスは認識できましたが、まだ設定の読み書きに対応していません。",
-        _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
-    };
+    public string? Detail { get; } = detail;
 }
 
 /// <summary>A catalog mouse whose protocol is not implemented, or whose settings did not decode as expected.</summary>
@@ -273,15 +258,6 @@ public readonly record struct ButtonAction(byte B0, byte B1, byte B2, byte B3)
 
     public byte Key => B0 == 0x02 ? B3 : (byte)0;
 
-    public string LabelJa => Type switch
-    {
-        "keyboard" => Protocol.KeyCombo(Modifiers, Key),
-        "disabled" => "無効",
-        "unknown" when B0 == 0x05 => $"オンボードマクロ #{B2 + 1}",
-        "unknown" => $"カスタム ({B0:X2} {B1:X2} {B2:X2} {B3:X2})",
-        _ => Fixed!.Ja,
-    };
-
     public byte[] ToArray() => [B0, B1, B2, B3];
 
     public static ButtonAction From(ReadOnlySpan<byte> raw) => new(raw[0], raw[1], raw[2], raw[3]);
@@ -297,7 +273,7 @@ public enum KeyModifiers : byte
     Win = 0x08,
 }
 
-public sealed record ButtonSlot(int Id, string NameJa, string NameEn, ushort Address, string DefaultType, bool Clickable);
+public sealed record ButtonSlot(int Id, StringKey NameKey, ushort Address, string DefaultType, bool Clickable);
 
 public sealed record ButtonMapping(ButtonSlot Slot, ButtonAction Action);
 
@@ -366,54 +342,54 @@ public static class Protocol
         [(125, 0x08), (250, 0x04), (500, 0x02), (1000, 0x01), (2000, 0x84), (4000, 0x82), (8000, 0x81)];
 
     /// <summary>Gen 1 debounce raw bytes in 0.5 ms units, indexed by step.</summary>
-    public static readonly (byte Raw, string Label)[] DebounceSteps =
-        [(0x01, "0.5 ms"), (0x02, "1 ms"), (0x04, "2 ms"), (0x08, "4 ms"), (0x10, "8 ms"), (0x18, "12 ms"), (0x20, "16 ms")];
+    public static readonly (byte Raw, double Milliseconds)[] DebounceSteps =
+        [(0x01, 0.5), (0x02, 1), (0x04, 2), (0x08, 4), (0x10, 8), (0x18, 12), (0x20, 16)];
 
-    public sealed record ActionInfo(string Type, ButtonAction Raw, string Ja, string En);
+    public sealed record ActionInfo(string Type, ButtonAction Raw, StringKey LabelKey);
 
     public static readonly ActionInfo[] Actions =
     [
-        new("left_click", new(0x03, 0x00, 0x01, 0x00), "マウス · 左クリック", "Mouse · Left Click"),
-        new("right_click", new(0x03, 0x00, 0x02, 0x00), "マウス · 右クリック", "Mouse · Right Click"),
-        new("middle_click", new(0x03, 0x00, 0x04, 0x00), "マウス · ミドルクリック", "Mouse · Middle Click"),
-        new("forward", new(0x03, 0x00, 0x10, 0x00), "マウス · 進む", "Mouse · Forward"),
-        new("back", new(0x03, 0x00, 0x08, 0x00), "マウス · 戻る", "Mouse · Back"),
-        new("wheel_default", new(0xFF, 0xFF, 0xFF, 0xFF), "マウス · 標準スクロール", "Mouse · Standard scroll"),
-        new("fire_triple", new(0x03, 0x00, 0x01, 0x01), "マウス · 左クリック 3 連射", "Mouse · Triple left click"),
-        new("dpi_plus", new(0x08, 0x00, 0x05, 0x00), "DPI · 段階を上げる", "DPI · Raise stage"),
-        new("dpi_minus", new(0x08, 0x00, 0x06, 0x00), "DPI · 段階を下げる", "DPI · Lower stage"),
-        new("dpi_cycle", new(0x08, 0x00, 0x03, 0x00), "DPI · ループ切替", "DPI · Cycle"),
-        new("sniper_dpi", new(0x09, 0x00, 0x01, 0x00), "DPI · 押下中は低 DPI", "DPI · Low DPI while held"),
-        new("profile_switch", new(0x09, 0x00, 0x03, 0x00), "本体 · オンボード設定切替", "Hardware · Onboard profile switch"),
-        new("polling_switch", new(0x0A, 0x00, 0x01, 0x00), "本体 · ポーリングレート切替", "Hardware · Polling rate switch"),
-        new("receiver_switch", new(0x0A, 0x00, 0x00, 0x00), "本体 · レシーバー切替", "Hardware · Receiver switch"),
-        new("media_play_pause", new(0x04, 0x00, 0x00, 0xCD), "メディア · 再生 / 一時停止", "Media · Play / Pause"),
-        new("media_stop", new(0x04, 0x00, 0x00, 0xB7), "メディア · 停止", "Media · Stop"),
-        new("media_prev", new(0x04, 0x00, 0x00, 0xB6), "メディア · 前の曲", "Media · Previous track"),
-        new("media_next", new(0x04, 0x00, 0x00, 0xB5), "メディア · 次の曲", "Media · Next track"),
-        new("media_vol_up", new(0x04, 0x00, 0x00, 0xE9), "メディア · 音量アップ", "Media · Volume up"),
-        new("media_vol_down", new(0x04, 0x00, 0x00, 0xEA), "メディア · 音量ダウン", "Media · Volume down"),
-        new("media_mute", new(0x04, 0x00, 0x00, 0xE2), "メディア · ミュート", "Media · Mute"),
-        new("media_player", new(0x04, 0x00, 0x01, 0x83), "アプリ · メディアプレーヤー", "App · Media player"),
-        new("app_mail", new(0x04, 0x00, 0x01, 0x8A), "アプリ · メール", "App · Mail"),
-        new("app_calculator", new(0x04, 0x00, 0x01, 0x92), "アプリ · 電卓", "App · Calculator"),
-        new("app_explorer", new(0x04, 0x00, 0x01, 0x94), "アプリ · エクスプローラー", "App · File Explorer"),
-        new("disabled", new(0x07, 0x00, 0x00, 0x00), "無効", "Disabled"),
+        new("left_click", new(0x03, 0x00, 0x01, 0x00), StringKey.ActionLeftClick),
+        new("right_click", new(0x03, 0x00, 0x02, 0x00), StringKey.ActionRightClick),
+        new("middle_click", new(0x03, 0x00, 0x04, 0x00), StringKey.ActionMiddleClick),
+        new("forward", new(0x03, 0x00, 0x10, 0x00), StringKey.ActionForward),
+        new("back", new(0x03, 0x00, 0x08, 0x00), StringKey.ActionBack),
+        new("wheel_default", new(0xFF, 0xFF, 0xFF, 0xFF), StringKey.ActionWheelDefault),
+        new("fire_triple", new(0x03, 0x00, 0x01, 0x01), StringKey.ActionFireTriple),
+        new("dpi_plus", new(0x08, 0x00, 0x05, 0x00), StringKey.ActionDpiPlus),
+        new("dpi_minus", new(0x08, 0x00, 0x06, 0x00), StringKey.ActionDpiMinus),
+        new("dpi_cycle", new(0x08, 0x00, 0x03, 0x00), StringKey.ActionDpiCycle),
+        new("sniper_dpi", new(0x09, 0x00, 0x01, 0x00), StringKey.ActionSniperDpi),
+        new("profile_switch", new(0x09, 0x00, 0x03, 0x00), StringKey.ActionProfileSwitch),
+        new("polling_switch", new(0x0A, 0x00, 0x01, 0x00), StringKey.ActionPollingSwitch),
+        new("receiver_switch", new(0x0A, 0x00, 0x00, 0x00), StringKey.ActionReceiverSwitch),
+        new("media_play_pause", new(0x04, 0x00, 0x00, 0xCD), StringKey.ActionMediaPlayPause),
+        new("media_stop", new(0x04, 0x00, 0x00, 0xB7), StringKey.ActionMediaStop),
+        new("media_prev", new(0x04, 0x00, 0x00, 0xB6), StringKey.ActionMediaPrevious),
+        new("media_next", new(0x04, 0x00, 0x00, 0xB5), StringKey.ActionMediaNext),
+        new("media_vol_up", new(0x04, 0x00, 0x00, 0xE9), StringKey.ActionMediaVolumeUp),
+        new("media_vol_down", new(0x04, 0x00, 0x00, 0xEA), StringKey.ActionMediaVolumeDown),
+        new("media_mute", new(0x04, 0x00, 0x00, 0xE2), StringKey.ActionMediaMute),
+        new("media_player", new(0x04, 0x00, 0x01, 0x83), StringKey.ActionMediaPlayer),
+        new("app_mail", new(0x04, 0x00, 0x01, 0x8A), StringKey.ActionMail),
+        new("app_calculator", new(0x04, 0x00, 0x01, 0x92), StringKey.ActionCalculator),
+        new("app_explorer", new(0x04, 0x00, 0x01, 0x94), StringKey.ActionFileExplorer),
+        new("disabled", new(0x07, 0x00, 0x00, 0x00), StringKey.Disabled),
     ];
 
     /// <summary>Physical buttons in UI order; ids match the official layout file.</summary>
     public static readonly ButtonSlot[] Buttons =
     [
-        new(0, "左クリック", "Left Click", 0x0600, "left_click", true),
-        new(1, "右クリック", "Right Click", 0x0608, "right_click", true),
-        new(2, "ミドルボタン (ホイール押込)", "Middle Click", 0x0604, "middle_click", true),
-        new(7, "進む (サイド前)", "Forward", 0x0614, "forward", true),
-        new(8, "戻る (サイド後)", "Back", 0x0618, "back", true),
-        new(5, "DPI + ボタン", "DPI+", 0x060C, "dpi_plus", true),
-        new(6, "DPI - ボタン", "DPI-", 0x0610, "dpi_minus", true),
-        new(11, "ホイール上スクロール", "Scroll Up", 0x0624, "wheel_default", false),
-        new(12, "ホイール下スクロール", "Scroll Down", 0x0628, "wheel_default", false),
-        new(13, "底面 DIY ボタン", "Bottom DIY Button", 0x0634, "receiver_switch", true),
+        new(0, StringKey.ButtonLeftClick, 0x0600, "left_click", true),
+        new(1, StringKey.ButtonRightClick, 0x0608, "right_click", true),
+        new(2, StringKey.ButtonMiddleClick, 0x0604, "middle_click", true),
+        new(7, StringKey.ButtonForward, 0x0614, "forward", true),
+        new(8, StringKey.ButtonBack, 0x0618, "back", true),
+        new(5, StringKey.ButtonDpiPlus, 0x060C, "dpi_plus", true),
+        new(6, StringKey.ButtonDpiMinus, 0x0610, "dpi_minus", true),
+        new(11, StringKey.ButtonScrollUp, 0x0624, "wheel_default", false),
+        new(12, StringKey.ButtonScrollDown, 0x0628, "wheel_default", false),
+        new(13, StringKey.ButtonBottomDiy, 0x0634, "receiver_switch", true),
     ];
 
     public static readonly (byte Code, string Name)[] Keys = BuildKeys();
@@ -583,12 +559,12 @@ public static class Protocol
 
     private static readonly byte[] Nordic54DebounceSteps = [3, 4, 5, 8, 16, 24, 32];
 
-    /// <summary>The values the debounce pickers offer, with their labels.</summary>
-    public static IReadOnlyList<(int Value, string Label)> DebounceChoices(DebounceCodec codec) => codec switch
+    /// <summary>The values the debounce pickers offer, in milliseconds.</summary>
+    public static IReadOnlyList<(int Value, double Milliseconds)> DebounceChoices(DebounceCodec codec) => codec switch
     {
-        DebounceCodec.HalfMsSteps => DebounceSteps.Select((step, index) => (index, step.Label)).ToArray(),
-        DebounceCodec.MsPlusTwo => Enumerable.Range(0, 33).Select(ms => (ms, $"{ms} ms")).ToArray(),
-        DebounceCodec.Nordic54Steps => Nordic54DebounceSteps.Select((raw, index) => (index, $"{raw} ms")).ToArray(),
+        DebounceCodec.HalfMsSteps => DebounceSteps.Select((step, index) => (index, step.Milliseconds)).ToArray(),
+        DebounceCodec.MsPlusTwo => Enumerable.Range(0, 33).Select(ms => (ms, (double)ms)).ToArray(),
+        DebounceCodec.Nordic54Steps => Nordic54DebounceSteps.Select((raw, index) => (index, (double)raw)).ToArray(),
         _ => throw new ArgumentOutOfRangeException(nameof(codec), codec, null),
     };
 
@@ -715,7 +691,7 @@ public static class Protocol
         {
             parts.Add(KeyName(key));
         }
-        return parts.Count == 0 ? "キー入力なし" : string.Join(" + ", parts);
+        return string.Join(" + ", parts);
     }
 
     public static string KeyName(byte code) =>

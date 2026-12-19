@@ -3,7 +3,7 @@
 Battery, DPI, polling rate, sensor, button, and profile control for Rapoo
 gaming mice on Windows and Linux. One C# (Uno Platform) app; no vendor software.
 
-<img src="docs/images/winui-overview.png" width="560" alt="Overview">
+<img src="docs/images/uno-linux-overview.png" width="560" alt="Overview">
 
 ## Supported mice
 
@@ -41,7 +41,8 @@ as expected is treated as unsupported and never written.
 - Linux needs access to `/dev/hidraw`; Settings shows a one-line udev rule
   limited to the supported mice' PIDs.
 
-- Language: Settings, or `RAPOO_LANG=ja` on first launch.
+- Language: Settings. `RAPOO_LANG=ja` seeds the first launch; the saved
+  choice wins afterwards.
 
 ## Build
 

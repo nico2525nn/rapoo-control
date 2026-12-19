@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using RapooControl.Device;
+using RapooControl.Localization;
+using RapooControl.Services;
 
 namespace RapooControl.ViewModels;
 
@@ -36,7 +37,7 @@ public sealed class DpiPageViewModel : ObservableObject
     private int[] Rates => [.. _saved?.Model.PollingRates ?? Model.Reference(Link.Wireless).PollingRates];
 
     public IReadOnlyList<string> PollingRateOptions =>
-        Rates.Select(rate => rate.ToString("N0", CultureInfo.InvariantCulture) + " Hz").ToArray();
+        Rates.Select(rate => LocalizationService.Instance.Format(StringKey.PollingRateValue, rate)).ToArray();
 
     public int StageCount => _stageCount;
 
@@ -167,6 +168,7 @@ public sealed class DpiPageViewModel : ObservableObject
 
     internal void RefreshLocalization()
     {
+        OnPropertyChanged(nameof(PollingRateOptions));
         foreach (var stage in Stages)
         {
             stage.RefreshLocalization();

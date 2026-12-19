@@ -1,4 +1,5 @@
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.Services;
 
 namespace RapooControl.ViewModels;
@@ -14,11 +15,11 @@ public sealed class DpiStageViewModel(int index, int dpi) : ObservableObject
 
     public int Index { get; } = index;
 
-    public string Label => LocalizationService.Instance.IsJapanese ? $"ステージ {Index}" : $"Stage {Index}";
+    public string Label => LocalizationService.Instance.Format(StringKey.StageLabel, Index);
 
-    public string XLabel => $"{Label} X DPI";
+    public string XLabel => LocalizationService.Instance.Format(StringKey.StageAxisDpi, Label, "X");
 
-    public string YLabel => $"{Label} Y DPI";
+    public string YLabel => LocalizationService.Instance.Format(StringKey.StageAxisDpi, Label, "Y");
 
     public double X
     {

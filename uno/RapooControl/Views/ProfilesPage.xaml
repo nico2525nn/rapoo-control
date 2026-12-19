@@ -2,6 +2,7 @@
     x:Class="RapooControl.Views.ProfilesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:RapooControl.Services"
     xmlns:controls="using:RapooControl.Controls"
     xmlns:views="using:RapooControl.Views"
     NavigationCacheMode="Required"
@@ -10,18 +11,18 @@
 
     <ScrollViewer>
         <StackPanel Style="{StaticResource SettingsPageLayout}">
-            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="プロファイル" />
+            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" loc:Localize.TextKey="Profiles" />
 
-            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
+            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" />
             <TextBlock
                 AutomationProperties.LiveSetting="Polite"
                 Style="{StaticResource PageSubtitleStyle}"
-                Text="{x:Bind Feedback.Message, Mode=OneWay}" Tag="loc-skip"
+                Text="{x:Bind Feedback.Message, Mode=OneWay}"
                 Visibility="{x:Bind Feedback.HasMessage, Mode=OneWay}" />
 
-            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" Text="保存" />
-            <controls:SettingsCard Header="現在の設定を保存" Description="DPI、ポーリングレート、センサー、ボタンの設定をまとめて保存します。">
-                <Button x:Name="SaveButton" MinWidth="88" Click="Save_Click" Content="保存" />
+            <TextBlock Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="Save" />
+            <controls:SettingsCard loc:Localize.HeaderKey="SaveCurrentSettings" loc:Localize.DescriptionKey="SaveCurrentSettingsDescription">
+                <Button x:Name="SaveButton" MinWidth="88" Click="Save_Click" loc:Localize.ContentKey="Save" />
             </controls:SettingsCard>
 
             <Grid ColumnSpacing="16">
@@ -29,15 +30,15 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock VerticalAlignment="Bottom" Style="{StaticResource SettingsSectionHeaderStyle}" Text="保存したプロファイル" />
-                <Button x:Name="DeleteButton" Grid.Column="1" Margin="0,0,0,4" VerticalAlignment="Bottom" Click="Delete_Click" Content="削除" />
+                <TextBlock VerticalAlignment="Bottom" Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="SavedProfiles" />
+                <Button x:Name="DeleteButton" Grid.Column="1" Margin="0,0,0,4" VerticalAlignment="Bottom" Click="Delete_Click" loc:Localize.ContentKey="Delete" />
             </Grid>
             <!-- Select a profile, then Apply in the page header writes it to the mouse. -->
             <Border Style="{StaticResource CardBorderStyle}" Padding="4">
                 <StackPanel>
                     <TextBlock x:Name="EmptyNotice" Margin="12" Style="{StaticResource PageSubtitleStyle}"
-                        Text="保存したプロファイルはありません。" Visibility="Collapsed" />
-                    <ListView x:Name="ProfilesList" AutomationProperties.Name="保存したプロファイル"
+                        loc:Localize.TextKey="NoSavedProfiles" Visibility="Collapsed" />
+                    <ListView x:Name="ProfilesList" loc:Localize.AutomationNameKey="SavedProfiles"
                         ItemsSource="{x:Bind Presets}" SelectionMode="Single" SelectionChanged="PresetSelectionChanged">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
@@ -46,7 +47,7 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="views:PresetRow">
-                                <StackPanel Padding="0,8" Spacing="2" Tag="loc-skip">
+                                <StackPanel Padding="0,8" Spacing="2">
                                     <TextBlock Text="{x:Bind Name}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Style="{StaticResource MetricLabelStyle}" Text="{x:Bind Description}"
                                         MaxLines="1" TextTrimming="CharacterEllipsis" />

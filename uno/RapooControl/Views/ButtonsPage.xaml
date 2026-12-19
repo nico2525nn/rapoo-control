@@ -2,6 +2,7 @@
     x:Class="RapooControl.Views.ButtonsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:loc="using:RapooControl.Services"
     xmlns:controls="using:RapooControl.Controls"
     xmlns:views="using:RapooControl.Views"
     NavigationCacheMode="Required"
@@ -10,13 +11,13 @@
 
     <ScrollViewer>
         <StackPanel Style="{StaticResource SettingsPageLayout}">
-            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="ボタン" />
+            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" loc:Localize.TextKey="Buttons" />
 
-            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" Tag="loc-skip" />
+            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" />
             <TextBlock
                 AutomationProperties.LiveSetting="Polite"
                 Style="{StaticResource PageSubtitleStyle}"
-                Text="{x:Bind Feedback.Message, Mode=OneWay}" Tag="loc-skip"
+                Text="{x:Bind Feedback.Message, Mode=OneWay}"
                 Visibility="{x:Bind Feedback.HasMessage, Mode=OneWay}" />
 
             <Grid ColumnSpacing="16">
@@ -24,8 +25,8 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock VerticalAlignment="Bottom" Style="{StaticResource SettingsSectionHeaderStyle}" Text="割り当て" />
-                <Button x:Name="ResetButton" Grid.Column="1" Margin="0,0,0,4" VerticalAlignment="Bottom" Click="Reset_Click" Content="既定の割り当てに戻す" />
+                <TextBlock VerticalAlignment="Bottom" Style="{StaticResource SettingsSectionHeaderStyle}" loc:Localize.TextKey="Assignments" />
+                <Button x:Name="ResetButton" Grid.Column="1" Margin="0,0,0,4" VerticalAlignment="Bottom" Click="Reset_Click" loc:Localize.ContentKey="RestoreDefaults" />
             </Grid>
 
             <ItemsControl x:Name="AssignmentList" ItemsSource="{x:Bind Assignments}" Visibility="Collapsed">
@@ -36,7 +37,7 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="views:ButtonAssignment">
-                        <controls:SettingsCard Header="{x:Bind Name, Mode=OneWay}" Description="{x:Bind ActionLabel, Mode=OneWay}" Tag="loc-skip">
+                        <controls:SettingsCard Header="{x:Bind Name, Mode=OneWay}" Description="{x:Bind ActionLabel, Mode=OneWay}">
                             <Button MinWidth="88" Click="Edit_Click"
                                 Tag="{x:Bind}" Content="{x:Bind ChangeLabel, Mode=OneWay}" AutomationProperties.Name="{x:Bind EditLabel, Mode=OneWay}" />
                         </controls:SettingsCard>

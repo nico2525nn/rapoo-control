@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 
@@ -12,6 +13,7 @@ public sealed partial class SensorPage : Page, IConfigPageActions
     public sealed record Choice(int Value, string Label);
 
     private Snapshot? _saved;
+    private bool _refreshingChoices;
     private MainViewModel ViewModel => App.Instance.ViewModel;
     public PageFeedback Feedback { get; } = new();
 
@@ -24,7 +26,7 @@ public sealed partial class SensorPage : Page, IConfigPageActions
     public SensorPage()
     {
         InitializeComponent();
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         Feedback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PageFeedback.IsBusy))
@@ -44,11 +46,17 @@ public sealed partial class SensorPage : Page, IConfigPageActions
         {
             toggle.Toggled += (_, _) => DraftChanged();
         }
+        LocalizationService.Instance.LanguageChanged += (_, _) =>
+        {
+            RefreshChoiceLabels();
+            UpdateControls();
+        };
     }
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
     {
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
+        RefreshChoiceLabels();
         ViewModel.PropertyChanged += DeviceStatusChanged;
         UpdateControls();
         if (IsDirty)
@@ -81,21 +89,18 @@ public sealed partial class SensorPage : Page, IConfigPageActions
     }
 
     public Task ReloadAsync() => CanReload
-        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ReadAsync()), PageFeedback.Reloaded)
+        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ReadAsync()), StringKey.Reloaded)
         : Task.CompletedTask;
 
     public Task ApplyAsync() => CanApply && _saved is { } saved
-        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ApplyAsync(saved.Generation, new Changes(Sensor: Draft(), SensorBasis: saved.Sensor))), PageFeedback.Applied)
+        ? Feedback.RunAsync(async () => Show(await ViewModel.Device.ApplyAsync(saved.Generation, new Changes(Sensor: Draft(), SensorBasis: saved.Sensor))), StringKey.Applied)
         : Task.CompletedTask;
 
     private void Show(Snapshot snapshot)
     {
         var sensor = snapshot.Sensor;
-        var debounce = Protocol.DebounceChoices(snapshot.Model.Debounce(snapshot.Opcodes)).Select(c => new Choice(c.Value, c.Label)).ToArray();
-        var lodBase = snapshot.Model.LiftOffBaseMm;
-        Select(LiftOff, Enumerable.Range(0, 11).Select(level => new Choice(level, $"{lodBase + level / 10.0:F1} mm")).ToArray(), sensor.LiftOff);
-        Select(PressDebounce, debounce, sensor.PressDebounce);
-        Select(ReleaseDebounce, debounce, sensor.ReleaseDebounce);
+        _saved = snapshot;
+        BuildChoices(snapshot, sensor.LiftOff, sensor.PressDebounce, sensor.ReleaseDebounce);
         Angle.Value = sensor.AngleDeg;
         SleepMinutes.Value = sensor.SleepMinutes;
         MotionSync.IsOn = sensor.MotionSync;
@@ -103,8 +108,42 @@ public sealed partial class SensorPage : Page, IConfigPageActions
         Correction.IsOn = sensor.LinearCorrection;
         GlassMode.IsOn = sensor.GlassMode;
         LedLowPower.IsOn = sensor.LedLowPower;
-        _saved = snapshot;
         UpdateControls();
+    }
+
+    /// <summary>Rebuilds the numeric choice labels in the current culture, keeping the draft selection.</summary>
+    private void RefreshChoiceLabels()
+    {
+        if (_saved is not { } saved)
+        {
+            return;
+        }
+        static int Pick(ComboBox box, int fallback) => box.SelectedItem is Choice option ? option.Value : fallback;
+        BuildChoices(
+            saved,
+            Pick(LiftOff, saved.Sensor.LiftOff),
+            Pick(PressDebounce, saved.Sensor.PressDebounce),
+            Pick(ReleaseDebounce, saved.Sensor.ReleaseDebounce));
+    }
+
+    private void BuildChoices(Snapshot snapshot, int liftOff, int pressDebounce, int releaseDebounce)
+    {
+        var loc = LocalizationService.Instance;
+        var debounce = Protocol.DebounceChoices(snapshot.Model.Debounce(snapshot.Opcodes))
+            .Select(c => new Choice(c.Value, loc.Format(StringKey.Milliseconds, c.Milliseconds))).ToArray();
+        var lodBase = snapshot.Model.LiftOffBaseMm;
+        _refreshingChoices = true;
+        try
+        {
+            Select(LiftOff, Enumerable.Range(0, 11)
+                .Select(level => new Choice(level, loc.Format(StringKey.LiftOffValue, lodBase + level / 10.0))).ToArray(), liftOff);
+            Select(PressDebounce, debounce, pressDebounce);
+            Select(ReleaseDebounce, debounce, releaseDebounce);
+        }
+        finally
+        {
+            _refreshingChoices = false;
+        }
     }
 
     private static void Select(ComboBox control, IReadOnlyList<Choice> options, int value)
@@ -126,9 +165,9 @@ public sealed partial class SensorPage : Page, IConfigPageActions
 
     private void DraftChanged()
     {
-        if (!Feedback.IsBusy)
+        if (!_refreshingChoices && !Feedback.IsBusy)
         {
-            Feedback.Message = string.Empty;
+            Feedback.Clear();
             ActionsChanged?.Invoke(this, EventArgs.Empty);
         }
     }

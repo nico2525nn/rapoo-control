@@ -26,6 +26,13 @@ Views / ViewModels  ──►  DeviceService  ──►  MouseClient  ──► 
   `Connected(...)`. Errors are one `DeviceError` enum.
 - 0-TX (`PollingMode.Passive`) opens only the notification collection; the
   command handle does not exist, so nothing can be sent.
+- UI text is keyed, never literal: XAML uses `Localize.*Key` attached
+  properties and code uses `StringKey` values rendered from the English and
+  Japanese catalogs in `Localization/`. Device failures carry a `DeviceError`
+  (plus a language-neutral detail), feedback keeps its key for re-rendering,
+  and unknown exceptions become a generic catalog message. The tests assert
+  both catalogs cover every key with matching placeholders and scan the
+  source for unkeyed user-visible text.
 
 ## Persistent state
 
@@ -33,7 +40,9 @@ Views / ViewModels  ──►  DeviceService  ──►  MouseClient  ──► 
   (format unchanged since v1.0) and `bridge-prefs.json` (only "low_freq" is
   remembered; the app never restarts into 0-TX).
 - `%LocalAppData%\rapoo-vt9pro-4k` / `~/.local/share/rapoo-vt9pro-4k`: window
-  and tray preferences, single-instance lock.
+  and tray preferences, single-instance lock, and the saved UI language
+  (`winui-prefs.json`; it wins over `RAPOO_LANG`, which only seeds a fresh
+  profile).
 - `RAPOO_DATA_DIR` redirects both for tests and release gates.
 
 ## Release checks

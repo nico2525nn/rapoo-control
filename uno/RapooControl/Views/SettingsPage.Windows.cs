@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using RapooControl.Localization;
 using RapooControl.Services;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -32,7 +33,7 @@ public sealed partial class SettingsPage
                 !(string.Equals(file.Name, "RapooGameDev.exe", StringComparison.OrdinalIgnoreCase) ||
                   string.Equals(file.Name, "FirmwareExe.exe", StringComparison.OrdinalIgnoreCase)))
             {
-                Feedback.Message = LocalizationService.Instance.T("RapooGameDev.exe または FirmwareExe.exe を選択してください。");
+                Feedback.Show(StringKey.ChooseOfficialSoftwareFile);
                 return;
             }
 
@@ -43,11 +44,11 @@ public sealed partial class SettingsPage
 
             await Feedback.RunAsync(
                 () => ViewModel.Device.LaunchUpdaterAsync(file.Path),
-                "公式ソフトを起動しました。");
+                StringKey.OfficialSoftwareLaunched);
         }
         catch (Exception ex)
         {
-            Feedback.Message = ex.Message;
+            Feedback.ShowError(ex);
         }
     }
 
@@ -67,22 +68,21 @@ public sealed partial class SettingsPage
             {
                 return true;
             }
-            Feedback.Message = LocalizationService.Instance.T(
-                "この実行ファイルは Rapoo の署名がありません。公式ソフトを選択してください。");
+            Feedback.Show(StringKey.UpdaterNotSignedByRapoo);
             return false;
         }
         catch (CryptographicException)
         {
+            var loc = LocalizationService.Instance;
             var confirmation = new ContentDialog
             {
                 XamlRoot = XamlRoot,
-                Title = "デジタル署名がありません",
-                Content = "この実行ファイルにはデジタル署名がありません。Rapoo 公式サイトから取得したファイルであることを確認してください。",
-                PrimaryButtonText = "起動する",
-                CloseButtonText = "キャンセル",
+                Title = loc.Get(StringKey.NoDigitalSignature),
+                Content = loc.Get(StringKey.UnsignedUpdaterWarning),
+                PrimaryButtonText = loc.Get(StringKey.Launch),
+                CloseButtonText = loc.Get(StringKey.Cancel),
                 DefaultButton = ContentDialogButton.Close,
             };
-            LocalizationService.Instance.ApplyDialog(confirmation);
             return await confirmation.ShowAsync() == ContentDialogResult.Primary;
         }
     }

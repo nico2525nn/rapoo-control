@@ -1,23 +1,25 @@
-# Rapoo 更新サーバー調査メモ
+# Rapoo update server notes
 
-最終更新: 2026-11-22
+Last updated: 2026-11-22
 
-## 確認できたこと
+## Confirmed findings
 
-公式 `RapooGameDev` は次の API を使用しています。
+The official `RapooGameDev` software uses the following API:
 
-- ベース URL: `http://api.driver.rapoo.cn`
-- ドライバ/バージョン確認: `POST /v1/driver/version`
-- クラウド設定: `/v1/driver/config2/get`, `/v1/driver/config2/save`
-- マクロ設定: `/v1/driver/macro/config/get`, `/v1/driver/macro/config/save`
-- ユーザー: `/v1/user/*`
-- アップロード: `/v1/file/upload`
+- Base URL: `http://api.driver.rapoo.cn`
+- Driver/version check: `POST /v1/driver/version`
+- Cloud settings: `/v1/driver/config2/get`, `/v1/driver/config2/save`
+- Macro settings: `/v1/driver/macro/config/get`, `/v1/driver/macro/config/save`
+- User: `/v1/user/*`
+- Upload: `/v1/file/upload`
 
-`POST /v1/driver/version` はパラメータ不足時に `{"code":7,"data":null,"msg":"缺少必要的参数"}` を返します。署名付きリクエストが必要で、パラメータ仕様は未解析です。
+When required parameters are missing, `POST /v1/driver/version` returns
+`{"code":7,"data":null,"msg":"缺少必要的参数"}`. A signed request is required,
+and the parameter format has not been analysed yet.
 
-## ファームウェアパッケージ
+## Firmware packages
 
-公式ソフトのインストール先に以下が同梱されています。
+The official software installation includes the following files:
 
 ```text
 C:\Program Files (x86)\Rapoo\RapooGameDev\Update\Local\
@@ -26,20 +28,25 @@ C:\Program Files (x86)\Rapoo\RapooGameDev\Update\Local\
 └── V+Dongle\Dongle_Update.zip
 ```
 
-各 ZIP は `manifest.json`, `.bin`, `.dat` の Nordic DFU 形式です。
-`Update\Clouds` は公式アプリが取得したパッケージのキャッシュです。
+Each ZIP uses the Nordic DFU format with `manifest.json`, `.bin`, and `.dat`
+files. `Update\Clouds` is the cache for packages downloaded by the official
+app.
 
-## 未解決
+## Unresolved
 
-- `api.driver.rapoo.cn` の署名パラメータ（timestamp/nonce/sign 等）が未特定。
-- `rapooweb` S3 バケットは一覧取得不可、ファームウェア直リンクの推測は 403。
-- 公式アプリを SSH から起動しても、セッション 0 のため更新チェック通信を再現できなかった。
+- The signing parameters for `api.driver.rapoo.cn` (timestamp, nonce, sign,
+  etc.) have not been identified.
+- The `rapooweb` S3 bucket cannot be listed, and guessed firmware URLs return
+  403.
+- Launching the official app over SSH could not reproduce its update-check
+  traffic because it ran in session 0.
 
-## 次の手順
+## Next steps
 
-1. Windows のデスクトップセッションで公式アプリの「Check for updates」を実行する。
-2. `pktmon` または Fiddler で `api.driver.rapoo.cn` へのリクエストを採取する。
-3. 署名パラメータとファームウェア URL を特定する。
-4. ダウンロードのみを自動化し、書き込みは公式アップデータに渡す。
+1. Run "Check for updates" in the official app from a Windows desktop session.
+2. Capture requests to `api.driver.rapoo.cn` with `pktmon` or Fiddler.
+3. Identify the signing parameters and firmware URL.
+4. Automate only the download and hand flashing to the official updater.
 
-本アプリは現時点でもファームウェアのバージョン表示と公式アップデータ起動まで対応しています。実書き込みは行いません。
+This app currently displays the firmware version and launches the official
+updater. It does not flash firmware itself.

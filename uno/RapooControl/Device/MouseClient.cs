@@ -354,7 +354,7 @@ public sealed class MouseClient : IDisposable
             catch (DeviceException ex)
             {
                 failure = ex;
-                return write ? throw new DeviceException(DeviceError.ResultUnknown, ex.Message) : null;
+                return write ? throw new DeviceException(DeviceError.ResultUnknown, ex.Error.ToString()) : null;
             }
             finally
             {
@@ -372,7 +372,7 @@ public sealed class MouseClient : IDisposable
                 case false when status == Protocol.StatusOk:
                     return response;
                 case false when write:
-                    throw new DeviceException(DeviceError.ResultUnknown, failure.Message);
+                    throw new DeviceException(DeviceError.ResultUnknown, failure.Detail);
                 case false:
                     // A read may legitimately end pending (asleep) or unsupported (other generation).
                     return status is Protocol.StatusPending or Protocol.StatusUnsupported ? response : null;

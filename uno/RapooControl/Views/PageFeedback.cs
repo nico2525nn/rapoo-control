@@ -1,16 +1,34 @@
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 
 namespace RapooControl.Views;
 
+/// <summary>
+/// One page's status line. The message is kept as a <see cref="LocalizedText"/>
+/// key, so a language switch re-renders it instead of leaving the old
+/// language on a cached page.
+/// </summary>
 public sealed class PageFeedback : ObservableObject
 {
-    public const string Applied = "適用しました。";
-    public const string Reloaded = "再読み込みしました。";
-    public const string NoChanges = "変更はありません。";
-
-    private string _message = string.Empty;
+    private readonly LocalizationService _loc;
+    private LocalizedText? _message;
     private bool _isBusy;
+
+    public PageFeedback()
+        : this(LocalizationService.Instance)
+    {
+    }
+
+    internal PageFeedback(LocalizationService localization)
+    {
+        _loc = localization;
+        _loc.LanguageChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(Message));
+            OnPropertyChanged(nameof(HasMessage));
+        };
+    }
 
     public bool IsBusy
     {
@@ -18,22 +36,29 @@ public sealed class PageFeedback : ObservableObject
         private set => SetProperty(ref _isBusy, value);
     }
 
-    public string Message
+    public string Message => _message is { } message ? _loc.Render(message) : string.Empty;
+
+    public bool HasMessage => _message is not null;
+
+    public void Show(StringKey key, params object?[] arguments) =>
+        SetMessage(new LocalizedText(key, arguments));
+
+    public void ShowError(Exception exception) => SetMessage(_loc.ToLocalizedText(exception));
+
+    public void Clear() => SetMessage(null);
+
+    private void SetMessage(LocalizedText? message)
     {
-        get => _message;
-        set
+        if (_message == message)
         {
-            value = LocalizationService.Instance.Error(value);
-            if (SetProperty(ref _message, value))
-            {
-                OnPropertyChanged(nameof(HasMessage));
-            }
+            return;
         }
+        _message = message;
+        OnPropertyChanged(nameof(Message));
+        OnPropertyChanged(nameof(HasMessage));
     }
 
-    public bool HasMessage => Message.Length > 0;
-
-    public async Task RunAsync(Func<Task> operation, string completed = "")
+    public async Task RunAsync(Func<Task> operation, StringKey? completed = null)
     {
         if (IsBusy)
         {
@@ -41,15 +66,22 @@ public sealed class PageFeedback : ObservableObject
         }
 
         IsBusy = true;
-        Message = LocalizationService.Instance.T("処理中…");
+        Show(StringKey.Working);
         try
         {
             await operation();
-            Message = completed;
+            if (completed is { } key)
+            {
+                Show(key);
+            }
+            else
+            {
+                Clear();
+            }
         }
         catch (Exception ex)
         {
-            Message = LocalizationService.Instance.Error(ex.Message);
+            ShowError(ex);
         }
         finally
         {

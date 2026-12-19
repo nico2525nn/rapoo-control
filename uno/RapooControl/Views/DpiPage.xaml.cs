@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using RapooControl.Localization;
 using RapooControl.Services;
 using RapooControl.ViewModels;
 
@@ -18,7 +19,7 @@ public sealed partial class DpiPage : Page, IConfigPageActions
     public DpiPage()
     {
         InitializeComponent();
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         Feedback.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(PageFeedback.IsBusy))
@@ -31,7 +32,7 @@ public sealed partial class DpiPage : Page, IConfigPageActions
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
     {
-        LocalizationService.Instance.Apply(this);
+        LocalizationService.Instance.ApplyTypography(this);
         ViewModel.Dpi.RefreshLocalization();
         ViewModel.PropertyChanged += StateChanged;
         ViewModel.Dpi.PropertyChanged += StateChanged;
@@ -59,7 +60,7 @@ public sealed partial class DpiPage : Page, IConfigPageActions
     {
         if (e.PropertyName == nameof(DpiPageViewModel.IsDirty) && ViewModel.Dpi.IsDirty && !Feedback.IsBusy)
         {
-            Feedback.Message = string.Empty;
+            Feedback.Clear();
         }
         if (e.PropertyName == nameof(MainViewModel.CanConfigureDevice) && !ViewModel.Dpi.HasConfiguration && ViewModel.FreshSnapshot is { } fresh)
         {
@@ -72,10 +73,10 @@ public sealed partial class DpiPage : Page, IConfigPageActions
     }
 
     public Task ReloadAsync() => CanReload
-        ? Feedback.RunAsync(async () => ViewModel.Dpi.Load(await ViewModel.Device.ReadAsync()), PageFeedback.Reloaded)
+        ? Feedback.RunAsync(async () => ViewModel.Dpi.Load(await ViewModel.Device.ReadAsync()), StringKey.Reloaded)
         : Task.CompletedTask;
 
     public Task ApplyAsync() => CanApply
-        ? Feedback.RunAsync(ViewModel.Dpi.ApplyAsync, PageFeedback.Applied)
+        ? Feedback.RunAsync(ViewModel.Dpi.ApplyAsync, StringKey.Applied)
         : Task.CompletedTask;
 }
