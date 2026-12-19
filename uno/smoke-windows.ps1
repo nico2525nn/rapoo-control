@@ -2,7 +2,7 @@
 # extracted candidate folder (slim or portable). Session 0 cannot create a
 # DirectComposition device, so an SSH-launched run is not a valid GUI test.
 #
-#   powershell -ExecutionPolicy Bypass -File uno\smoke-windows.ps1 -Package <dir>
+#   powershell -ExecutionPolicy RemoteSigned -File uno\smoke-windows.ps1 -Package <dir>
 #
 # It checks the merged WinUI PRI, demo firmware in the Overview (UIA), single
 # instance, and clean shutdown.

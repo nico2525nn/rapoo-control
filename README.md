@@ -49,7 +49,11 @@ as expected is treated as unsupported and never written.
 dotnet test uno/RapooControl.Tests
 dotnet build uno/RapooControl/RapooControl.csproj -f net10.0-desktop
 ./uno/package-linux.sh                                              # Linux bundles
-powershell -ExecutionPolicy Bypass -File uno/package-windows.ps1   # Windows bundles (on Windows)
+powershell -ExecutionPolicy RemoteSigned -File uno/package-windows.ps1   # Windows bundles (on Windows)
 ```
+
+`RemoteSigned` is enough for a locally cloned script; if Windows blocks it
+because the sources came from a downloaded ZIP, unblock the file
+(`Unblock-File uno/package-windows.ps1`) instead of bypassing the policy.
 
 [Architecture](docs/ARCHITECTURE.md) · [Protocol](docs/PROTOCOL.md) · MIT
