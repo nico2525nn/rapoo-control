@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using RapooControl.Services;
 
 namespace RapooControl.Device;
 
@@ -30,7 +31,11 @@ internal sealed class LinuxHid : IHidProvider
         foreach (var node in Directory.GetDirectories(root, "hidraw*"))
         {
             var device = Path.Combine(node, "device");
-            var uevent = ReadFile(Path.Combine(device, "uevent")).Split('\n')
+            if (ReadSysfs(Path.Combine(device, "uevent")) is not { } ueventText)
+            {
+                continue;
+            }
+            var uevent = ueventText.Split('\n')
                 .Select(line => line.Split('=', 2)).Where(kv => kv.Length == 2)
                 .GroupBy(kv => kv[0]).ToDictionary(g => g.Key, g => g.First()[1]);
             if (!uevent.TryGetValue("HID_ID", out var id) || id.Split(':') is not [_, var vid, var pidText] ||
@@ -46,15 +51,24 @@ internal sealed class LinuxHid : IHidProvider
         return found;
     }
 
-    private static string ReadFile(string path)
+    /// <summary>
+    /// A sysfs attribute, or null when it is absent (normal while walking up the device tree) or unreadable.
+    /// An unreadable node is logged, so a mouse that vanished from enumeration leaves a reason behind.
+    /// </summary>
+    private static string? ReadSysfs(string path)
     {
         try
         {
             return File.ReadAllText(path);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            return string.Empty;
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"read {path}", ex);
+            return null;
         }
     }
 
@@ -62,10 +76,9 @@ internal sealed class LinuxHid : IHidProvider
     {
         for (var dir = new DirectoryInfo(device).ResolveLinkTarget(true)?.FullName ?? device; dir is not null; dir = Path.GetDirectoryName(dir))
         {
-            var text = ReadFile(Path.Combine(dir, "bInterfaceNumber")).Trim();
-            if (text.Length > 0)
+            if (ReadSysfs(Path.Combine(dir, "bInterfaceNumber")) is { } text)
             {
-                return int.Parse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                return int.TryParse(text.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var number) ? number : -1;
             }
         }
         return -1;

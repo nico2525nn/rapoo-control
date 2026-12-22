@@ -18,8 +18,10 @@ public sealed class SingleInstance : IDisposable
     private readonly string _portPath = Path.Combine(AppPaths.DataDirectory, "uno-instance.port");
     private FileStream? _lock;
     private TcpListener? _listener;
+    private readonly Lock _showGate = new();
     private Func<bool>? _show;
     private bool _showPending;
+    private volatile bool _stopping;
 
     public static SingleInstance Current { get; } = new();
 
@@ -58,7 +60,7 @@ public sealed class SingleInstance : IDisposable
     /// <summary>The callback returns true once the window activation is queued.</summary>
     public void SetShowHandler(Func<bool> show)
     {
-        lock (_portPath)
+        lock (_showGate)
         {
             _show = show;
             if (_showPending)
@@ -69,7 +71,11 @@ public sealed class SingleInstance : IDisposable
     }
 
     /// <summary>Stops answering duplicates; they then wait for the lock and take over.</summary>
-    public void BeginShutdown() => _listener?.Stop();
+    public void BeginShutdown()
+    {
+        _stopping = true;
+        _listener?.Stop();
+    }
 
     public void Dispose()
     {
@@ -78,8 +84,9 @@ public sealed class SingleInstance : IDisposable
         {
             File.Delete(_portPath);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            AppLog.Warn("delete port file", ex); // a stale port file only costs the next launch one failed ping
         }
         _lock?.Dispose();
     }
@@ -119,9 +126,16 @@ public sealed class SingleInstance : IDisposable
             {
                 client = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is SocketException or ObjectDisposedException or InvalidOperationException)
+            catch (Exception ex) when (_stopping || ex is ObjectDisposedException)
             {
                 return; // stopped
+            }
+            catch (SocketException ex)
+            {
+                // A reset during accept must not end activation for the rest of the session.
+                AppLog.Warn("single-instance accept", ex);
+                await Task.Delay(100).ConfigureAwait(false);
+                continue;
             }
             using (client)
             {
@@ -145,7 +159,7 @@ public sealed class SingleInstance : IDisposable
 
     private bool Show()
     {
-        lock (_portPath)
+        lock (_showGate)
         {
             _showPending = _show is null;
             return _show?.Invoke() ?? true;

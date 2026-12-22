@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 
+using RapooControl.Services;
+
 namespace RapooControl.Device;
 
 public enum PollingMode
@@ -208,6 +210,15 @@ public sealed class DeviceService : IDisposable
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // Any failure (a short reply, an OS error while enumerating) drops the connection; the probe retries.
+                // Anything that is not a DeviceException is a bug or an OS surprise, so it keeps its stack trace.
+                if (ex is DeviceException)
+                {
+                    AppLog.Warn("device thread", ex);
+                }
+                else
+                {
+                    AppLog.Error("device thread", ex);
+                }
                 Close(new Connection.Searching((ex as DeviceException)?.Error ?? DeviceError.Io));
             }
         }
@@ -512,8 +523,13 @@ public sealed class DeviceService : IDisposable
             using var json = JsonDocument.Parse(File.ReadAllText(_settingsPath));
             return json.RootElement.GetProperty("mode").GetString() == "low_freq" ? PollingMode.LowFrequency : PollingMode.Normal;
         }
-        catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
+            return PollingMode.Normal;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            AppLog.Warn($"read {_settingsPath}; using normal polling", ex);
             return PollingMode.Normal;
         }
     }

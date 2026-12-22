@@ -165,8 +165,17 @@ internal sealed partial class WindowsHid : IHidProvider
                 : throw new DeviceException(DeviceError.Io, $"Win32 error {Marshal.GetLastPInvokeError()}");
         }
 
+        /// <summary>
+        /// An overlapped read can only time out by cancellation, hence ReadAsync with a token. Waiting on it is
+        /// safe because the caller is the dedicated report thread: it has no SynchronizationContext to deadlock on,
+        /// the I/O completes on an IOCP thread, and no thread-pool thread is held. The guard keeps it that way.
+        /// </summary>
         public byte[]? Read(TimeSpan timeout)
         {
+            if (SynchronizationContext.Current is not null || Thread.CurrentThread.IsThreadPoolThread)
+            {
+                throw new InvalidOperationException("Read blocks; call it from the report thread, not a UI or pool thread.");
+            }
             var stream = _reports ?? throw new InvalidOperationException("command handle");
             var buffer = new byte[Math.Max(info.InputLength, 64)];
             using var cts = new CancellationTokenSource(timeout);

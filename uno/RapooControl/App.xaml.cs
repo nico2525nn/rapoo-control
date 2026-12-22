@@ -23,6 +23,10 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // These do not handle anything; they make sure a crash or a lost task failure leaves a trace in app.log.
+        UnhandledException += (_, e) => AppLog.Error("unhandled (UI thread)", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Error("unhandled", e.ExceptionObject as Exception ?? new InvalidOperationException($"{e.ExceptionObject}"));
+        TaskScheduler.UnobservedTaskException += (_, e) => AppLog.Error("unobserved task", e.Exception);
         var smoke = Environment.GetEnvironmentVariable("RAPOO_SMOKE") == "1";
         LocalizationService.Instance.Initialize(persist: !smoke);
         DesktopPreferences.Current.Load();
@@ -179,7 +183,7 @@ public partial class App : Application
 
     private static void ShowStartupError(Exception exception)
     {
-        System.Diagnostics.Debug.WriteLine($"startup failed: {exception}");
+        AppLog.Error("startup failed", exception);
         var loc = LocalizationService.Instance;
         var localized = exception is LocalizedException
             ? loc.ErrorText(exception)

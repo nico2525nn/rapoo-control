@@ -130,13 +130,14 @@ public sealed partial class DesktopIntegration : IDisposable
         {
             // Explorer may reject registration during startup. Keep the app
             // usable: the window is shown and close-to-tray stays disabled.
-            System.Diagnostics.Debug.WriteLine($"tray create failed: {ex}");
+            AppLog.Error("create tray", ex);
             try
             {
                 _tray?.Dispose();
             }
-            catch
+            catch (Exception disposeEx) when (disposeEx is COMException or InvalidOperationException or ObjectDisposedException)
             {
+                AppLog.Warn("dispose half-created tray", disposeEx);
             }
             _tray = null;
         }
@@ -157,8 +158,9 @@ public sealed partial class DesktopIntegration : IDisposable
         {
             _window?.AppWindow.Hide();
         }
-        catch
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
         {
+            AppLog.Warn("hide window", ex);
         }
     }
 
@@ -177,8 +179,9 @@ public sealed partial class DesktopIntegration : IDisposable
             }
             _window.AppWindow.Show();
         }
-        catch
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
         {
+            AppLog.Warn("show window", ex);
         }
 
         try
@@ -190,8 +193,9 @@ public sealed partial class DesktopIntegration : IDisposable
                 ForceForeground(handle);
             }
         }
-        catch
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
         {
+            AppLog.Warn("activate window", ex);
         }
     }
 
@@ -221,7 +225,7 @@ public sealed partial class DesktopIntegration : IDisposable
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"detach closing failed: {ex.Message}");
+                AppLog.Warn("detach closing", ex);
             }
         }
 
@@ -238,7 +242,7 @@ public sealed partial class DesktopIntegration : IDisposable
                 }
                 catch (Exception ex)
                 {
-                    System.Diagnostics.Debug.WriteLine($"tray dispose failed: {ex.Message}");
+                    AppLog.Warn("tray dispose", ex);
                 }
             }
             // On the ProcessExit thread the OS reclaims the icon; touching the
@@ -282,7 +286,7 @@ public sealed partial class DesktopIntegration : IDisposable
         {
             // Hiding failed (Explorer restart, lost registration). Let the
             // close proceed so the user is not left with an invisible window.
-            System.Diagnostics.Debug.WriteLine($"tray hide failed: {ex.Message}");
+            AppLog.Warn("tray hide", ex);
             args.Cancel = false;
             Shutdown();
             return;
@@ -302,7 +306,7 @@ public sealed partial class DesktopIntegration : IDisposable
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"tray notification failed: {ex.Message}");
+            AppLog.Warn("tray notification", ex);
         }
     }
 
@@ -316,8 +320,9 @@ public sealed partial class DesktopIntegration : IDisposable
         {
             tray?.Dispose();
         }
-        catch
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
         {
+            AppLog.Warn("dispose tray on quit", ex);
         }
         _window?.Close();
     }
@@ -349,7 +354,7 @@ public sealed partial class DesktopIntegration : IDisposable
         {
             // A dispatched callback must never take the UI down; the next
             // successful update retries because _lastSpec was not advanced.
-            System.Diagnostics.Debug.WriteLine($"tray update failed: {ex.Message}");
+            AppLog.Warn("tray update", ex);
             return;
         }
 
@@ -420,7 +425,7 @@ public sealed partial class DesktopIntegration : IDisposable
     private static async Task PromoteAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(2));
-        _ = TrayVisibility.Promote(Environment.ProcessPath);
+        _ = TrayVisibility.Promote(Environment.ProcessPath); // logs its own failures
     }
 
     private static void ForceForeground(IntPtr hwnd)

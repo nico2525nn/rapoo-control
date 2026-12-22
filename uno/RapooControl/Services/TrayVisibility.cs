@@ -51,9 +51,10 @@ public static class TrayVisibility
                 }
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
         {
             // Best effort; the icon remains available in the overflow.
+            AppLog.Warn("promote tray icon", ex);
         }
 
         return promoted;

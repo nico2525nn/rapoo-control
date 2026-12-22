@@ -118,6 +118,7 @@ public sealed partial class LocalizationService
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
+            AppLog.Warn($"read {_prefsPath}; using the system language", ex);
             return false;
         }
     }
@@ -141,7 +142,7 @@ public sealed partial class LocalizationService
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
             {
-                // A malformed file is replaced with a valid one below.
+                AppLog.Warn($"read {_prefsPath}; replacing it", ex); // a malformed file is replaced with a valid one below
             }
             root["language"] = language.Code();
             var temporary = _prefsPath + ".tmp";
@@ -151,6 +152,7 @@ public sealed partial class LocalizationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
+            AppLog.Warn($"save {_prefsPath}", ex);
             return false;
         }
     }

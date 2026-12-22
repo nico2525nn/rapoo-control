@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
@@ -96,8 +97,10 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
             _udevCopied = true;
         }
-        catch
+        catch (Exception ex) when (ex is COMException or NotSupportedException or NotImplementedException)
         {
+            // The clipboard is held by another app (CLIPBRD_E_CANT_OPEN) or absent; the feedback line shows the command instead.
+            AppLog.Warn("copy udev command", ex);
             _udevCopied = false;
         }
         RefreshUdevFeedback();

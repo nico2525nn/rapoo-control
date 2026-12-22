@@ -28,9 +28,13 @@ public sealed class DesktopPreferences(string directory)
             CloseToTray = root?["closeToTray"]?.GetValue<bool>() == true;
             StartHidden = root?["startHidden"]?.GetValue<bool>() == true;
         }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // First run: keep the defaults.
+        }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
         {
-            // Missing or malformed: keep the defaults.
+            AppLog.Warn($"read {_path}; using defaults", ex);
         }
         StartHidden = AutoStart ? AutoStartService.IsStartHidden() : StartHidden;
         Changed?.Invoke(this, EventArgs.Empty);
@@ -72,6 +76,7 @@ public sealed class DesktopPreferences(string directory)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
+            AppLog.Warn($"save {_path}", ex);
             saved = false;
         }
         if (!saved)
