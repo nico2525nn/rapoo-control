@@ -8,7 +8,7 @@
     <ApplicationTitle>RapooControl</ApplicationTitle>
     <ApplicationId>io.github.nico2525nn.rapoocontrol</ApplicationId>
     <!-- The only place the version is written; the packaging scripts read it from here. -->
-    <Version>2.0.1</Version>
+    <Version>2.0.2</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
     <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
