@@ -139,11 +139,26 @@ xvfb-run -a -s "-screen 0 1280x900x24" bash -c '
     echo "smoke-linux: app window did not appear" >&2
     exit 1
   fi
-  sleep 2
-  python3 "$3" "$wid"
-
+  # The window is mapped before its first frame. Wait until it shows content and
+  # two captures in a row match, or a late frame would pass for a reaction below.
+  settled=0
   import -window "$wid" "$2"
-  test -s "$2"
+  for _ in $(seq 1 60); do
+    sleep 0.5
+    import -window "$wid" "$4"
+    diff=$(compare -metric AE "$2" "$4" null: 2>&1 || true)
+    mv "$4" "$2"
+    painted=$(identify -format "%[fx:standard_deviation>0.02]" "$2")
+    if [[ "$painted" == 1 && "${diff%% *}" == 0 ]]; then
+      settled=1
+      break
+    fi
+  done
+  if [[ "$settled" != 1 ]]; then
+    echo "smoke-linux: the window stayed blank or never settled" >&2
+    exit 1
+  fi
+  python3 "$3" "$wid"
 
   # Sixth sidebar item, "設定" / Settings.
   xdotool mousemove --window "$wid" 90 264 click 1
@@ -170,8 +185,6 @@ xvfb-run -a -s "-screen 0 1280x900x24" bash -c '
     exit 1
   fi
   xdotool getwindowgeometry "$wid" >/dev/null
-  sd=$(identify -format "%[fx:standard_deviation]" "$2")
-  python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) > 0.02 else 1)" "$sd"
 
   kill "$app" 2>/dev/null || true
   wait "$app" 2>/dev/null || true
