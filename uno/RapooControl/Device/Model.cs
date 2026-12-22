@@ -95,7 +95,7 @@ public sealed record Model(MouseSpec Spec, Link Link)
         name.Contains("MAX", StringComparison.Ordinal) || name.Contains("Air", StringComparison.Ordinal) ||
         name.Contains("V2", StringComparison.Ordinal) || name.Contains("ACE", StringComparison.Ordinal);
 
-    /// <summary>A-HUB-era firmware (revision B, Nordic) speaks the 0xBx set; the first Realtek revision 0xAx. Either falls back.</summary>
+    /// <summary>A-HUB-era firmware (revision B, Nordic) speaks the 0xBx set; the first Realtek revision 0xAx. A Realtek mouse that rejects its set is retried with the other.</summary>
     public Opcodes Opcodes => Spec.Family == Family.Realtek && !Spec.RevisionB ? Opcodes.GenA : Opcodes.GenB;
 
     public int MaxRateHz => Link == Link.Wired ? Spec.MaxWiredHz : Spec.MaxWirelessHz;

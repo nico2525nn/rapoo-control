@@ -127,7 +127,7 @@ public sealed class VirtualMouse(ushort productId = 0x1211) : IHidProvider
             }
         }
 
-        public byte[]? Read(TimeSpan timeout) => throw new InvalidOperationException("command handle");
+        public byte[]? Read(TimeSpan timeout, CancellationToken cancel) => throw new InvalidOperationException("command handle");
 
         public void Dispose()
         {
@@ -136,24 +136,24 @@ public sealed class VirtualMouse(ushort productId = 0x1211) : IHidProvider
 
     private sealed class ReportDevice(VirtualMouse mouse) : IHidDevice
     {
-        private readonly CancellationTokenSource _closed = new();
-
         public void SetOutputReport(byte[] data) => throw new InvalidOperationException("report handle");
 
         public byte[] GetInputReport(byte reportId, int length) => throw new InvalidOperationException("report handle");
 
-        public byte[]? Read(TimeSpan timeout)
+        public byte[]? Read(TimeSpan timeout, CancellationToken cancel)
         {
             try
             {
-                return mouse._reports.TryTake(out var report, (int)timeout.TotalMilliseconds, _closed.Token) ? report : null;
+                return mouse._reports.TryTake(out var report, (int)timeout.TotalMilliseconds, cancel) ? report : null;
             }
             catch (OperationCanceledException)
             {
-                throw new ObjectDisposedException(nameof(ReportDevice));
+                return null;
             }
         }
 
-        public void Dispose() => _closed.Cancel();
+        public void Dispose()
+        {
+        }
     }
 }

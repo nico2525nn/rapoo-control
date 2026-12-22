@@ -2,13 +2,12 @@ using System.Windows.Input;
 
 namespace RapooControl.Services;
 
-public sealed class RelayCommand(Action execute, Func<bool>? canExecute = null) : ICommand
+/// <summary>An always-enabled command for the tray menu.</summary>
+public sealed class RelayCommand(Action execute) : ICommand
 {
-    public event EventHandler? CanExecuteChanged;
+    event EventHandler? ICommand.CanExecuteChanged { add { } remove { } }
 
-    public bool CanExecute(object? parameter) => canExecute?.Invoke() ?? true;
+    public bool CanExecute(object? parameter) => true;
 
     public void Execute(object? parameter) => execute();
-
-    public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
 }

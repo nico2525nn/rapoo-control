@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
@@ -44,7 +43,7 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
     {
-        ViewModel.PropertyChanged += DeviceStatusChanged;
+        ViewModel.StatusChanged += DeviceStatusChanged;
         UpdateControls();
         if (!_loaded)
         {
@@ -68,15 +67,9 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
         _loaded = true;
     }
 
-    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.PropertyChanged -= DeviceStatusChanged;
+    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.StatusChanged -= DeviceStatusChanged;
 
-    private void DeviceStatusChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(MainViewModel.CanConfigureDevice))
-        {
-            UpdateControls();
-        }
-    }
+    private void DeviceStatusChanged(object? sender, EventArgs e) => UpdateControls();
 
     private void PresetSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -172,8 +165,6 @@ public sealed partial class ProfilesPage : Page, IConfigPageActions
         DeleteButton.IsEnabled = idle && selected;
         ProfilesList.IsEnabled = idle;
         EmptyNotice.Visibility = _loaded && Presets.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        DeviceNotice.Text = ViewModel.SettingsNotice;
-        DeviceNotice.Visibility = DeviceNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ActionsChanged?.Invoke(this, EventArgs.Empty);
     }
 }

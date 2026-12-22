@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using RapooControl.Device;
@@ -57,7 +56,7 @@ public sealed partial class SensorPage : Page, IConfigPageActions
     {
         LocalizationService.Instance.ApplyTypography(this);
         RefreshChoiceLabels();
-        ViewModel.PropertyChanged += DeviceStatusChanged;
+        ViewModel.StatusChanged += DeviceStatusChanged;
         UpdateControls();
         if (IsDirty)
         {
@@ -73,19 +72,16 @@ public sealed partial class SensorPage : Page, IConfigPageActions
         }
     }
 
-    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.PropertyChanged -= DeviceStatusChanged;
+    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.StatusChanged -= DeviceStatusChanged;
 
-    private void DeviceStatusChanged(object? sender, PropertyChangedEventArgs e)
+    private void DeviceStatusChanged(object? sender, EventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.CanConfigureDevice) or nameof(MainViewModel.DeviceGeneration))
+        // A mouse that finishes connecting while the page is open fills it in.
+        if (!IsDirty && ViewModel.FreshSnapshot is { } fresh && _saved?.Generation != fresh.Generation)
         {
-            // A mouse that finishes connecting while the page is open fills it in.
-            if (!IsDirty && ViewModel.FreshSnapshot is { } fresh && _saved?.Generation != fresh.Generation)
-            {
-                Show(fresh);
-            }
-            UpdateControls();
+            Show(fresh);
         }
+        UpdateControls();
     }
 
     public Task ReloadAsync() => CanReload
@@ -176,8 +172,6 @@ public sealed partial class SensorPage : Page, IConfigPageActions
     {
         Editor.Visibility = PowerCard.Visibility = HasConfiguration ? Visibility.Visible : Visibility.Collapsed;
         Editor.IsEnabled = PowerEditor.IsEnabled = HasConfiguration && CanReload;
-        DeviceNotice.Text = ViewModel.SettingsNotice;
-        DeviceNotice.Visibility = DeviceNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ActionsChanged?.Invoke(this, EventArgs.Empty);
     }
 }

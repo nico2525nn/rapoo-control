@@ -63,7 +63,10 @@ public static class AutoStartService
     {
         if (!enabled)
         {
-            File.Delete(EntryPath);
+            if (File.Exists(EntryPath)) // Delete throws when even the folder is missing
+            {
+                File.Delete(EntryPath);
+            }
             return true;
         }
         if (Environment.ProcessPath is not { } executable || executable.Contains('%'))
@@ -75,8 +78,7 @@ public static class AutoStartService
         {
             command = $"env DOTNET_ROOT={QuoteDesktopExec(root)} {command}";
         }
-        Directory.CreateDirectory(Path.GetDirectoryName(EntryPath)!);
-        File.WriteAllText(EntryPath, $"[Desktop Entry]\nType=Application\nName=Rapoo Control\nExec={command}\nTerminal=false\n");
+        AtomicFile.WriteAllText(EntryPath, $"[Desktop Entry]\nType=Application\nName=Rapoo Control\nExec={command}\nTerminal=false\n");
         return true;
     }
 #else

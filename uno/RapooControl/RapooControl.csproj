@@ -5,36 +5,22 @@
     <OutputType>Exe</OutputType>
     <UnoSingleProject>true</UnoSingleProject>
 
-    <!-- Display name -->
     <ApplicationTitle>RapooControl</ApplicationTitle>
-    <!-- App Identifier -->
     <ApplicationId>io.github.nico2525nn.rapoocontrol</ApplicationId>
-    <!-- Versions -->
+    <!-- The only place the version is written; the packaging scripts read it from here. -->
     <Version>2.0.1</Version>
-    <InformationalVersion>2.0.1</InformationalVersion>
-    <ApplicationDisplayVersion>2.0.1</ApplicationDisplayVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
     <ApplicationVersion>1</ApplicationVersion>
-    <!-- Package Publisher -->
     <ApplicationPublisher>RapooControl</ApplicationPublisher>
-    <!-- Package Description -->
-    <Description>RapooControl powered by Uno Platform.</Description>
-    <!--
-      If you encounter this error message:
+    <Description>Battery, DPI, sensor, and button control for Rapoo gaming mice.</Description>
+    <!-- Uno's default "en" matches none of the WinUI resources, which are qualified as en-us (PRI257). -->
+    <DefaultLanguage>en-US</DefaultLanguage>
 
-        error NETSDK1148: A referenced assembly was compiled using a newer version of Microsoft.Windows.SDK.NET.dll.
-        Please update to a newer .NET SDK in order to reference this assembly.
-
-      This means that the two packages below must be aligned with the "build" version number of
-      the "Microsoft.Windows.SDK.BuildTools" package above, and the "revision" version number
-      must be the highest found in https://www.nuget.org/packages/Microsoft.Windows.SDK.NET.Ref.
-    -->
-    <!-- <WindowsSdkPackageVersion>10.0.22621.28</WindowsSdkPackageVersion> -->
-
-    <!--
-      UnoFeatures are used to quickly add and manage features enabled for your app.
-      https://aka.platform.uno/singleproject-features
-    -->
     <UnoFeatures>Skia</UnoFeatures>
+
+    <!-- A note from the Uno template; it does not belong in the release bundles. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Assets\SharedAssets.md</DefaultItemExcludes>
 
     <!-- Keep publish output lean: no ReadyToRun images, no framework satellite
          resources, and no documentation files. -->

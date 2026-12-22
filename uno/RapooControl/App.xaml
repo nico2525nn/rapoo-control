@@ -17,11 +17,6 @@
                 <Setter Property="Spacing" Value="4" />
             </Style>
 
-            <!-- The shell shows the page title (fixed, like Settings); the page copy stays for narrators only. -->
-            <Style x:Key="SettingsPageTitleStyle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}">
-                <Setter Property="Visibility" Value="Collapsed" />
-            </Style>
-
             <!-- Section header above a group of cards: BodyStrong, 30 px above, 6 px below (toolkit settings sample). -->
             <Style x:Key="SettingsSectionHeaderStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
                 <Setter Property="Margin" Value="1,26,0,4" />
@@ -74,21 +69,9 @@
                 </Setter>
             </Style>
 
-            <Style x:Key="SettingsRowStyle" TargetType="Grid">
-                <Setter Property="MinHeight" Value="40" />
-                <Setter Property="ColumnSpacing" Value="16" />
-            </Style>
-
-            <Style x:Key="SettingsSectionStyle" TargetType="StackPanel">
-                <Setter Property="Spacing" Value="8" />
-            </Style>
-
-            <Style x:Key="SettingsRowLabelStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+            <Style x:Key="SettingsRowValueStyle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="TextWrapping" Value="Wrap" />
-            </Style>
-
-            <Style x:Key="SettingsRowValueStyle" TargetType="TextBlock" BasedOn="{StaticResource SettingsRowLabelStyle}">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
                 <Setter Property="HorizontalAlignment" Value="Right" />
                 <Setter Property="TextAlignment" Value="Right" />

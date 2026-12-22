@@ -115,14 +115,15 @@ public static class Protocol
         _ => throw new DeviceException(DeviceError.Io, $"battery status {resp[0]:X2}"),
     };
 
-    public static string ParseFirmware(ReadOnlySpan<byte> resp)
+    /// <summary>Null when the device reports no version.</summary>
+    public static string? ParseFirmware(ReadOnlySpan<byte> resp)
     {
         static bool Bcd(byte b) => b >> 4 <= 9 && (b & 0x0F) <= 9;
         static int FromBcd(byte b) => (b >> 4) * 10 + (b & 0x0F);
         var raw = resp[2] > 0 && resp[3] == 0 && resp[4] == 0 && Bcd(resp[1]) && Bcd(resp[2])
             ? (uint)(FromBcd(resp[2]) * 100 + FromBcd(resp[1]))
             : BinaryPrimitives.ReadUInt32LittleEndian(resp[1..]);
-        return raw == 0 ? "unknown" : $"{raw / 100}.{raw % 100:D2}";
+        return raw == 0 ? null : $"{raw / 100}.{raw % 100:D2}";
     }
 
     public static int DecodePollingRate(byte code) => PollingCodes.FirstOrDefault(p => p.Code == code).Hz;
@@ -309,7 +310,8 @@ public static class Protocol
         Put(Sensor, d.PressDebounce != c.PressDebounce, () => EncodeDebounce(d.PressDebounce, codec));
         Put(Sensor + 1, d.ReleaseDebounce != c.ReleaseDebounce, () => EncodeDebounce(d.ReleaseDebounce, codec));
         Put(Sensor + 2, d.SleepMinutes != c.SleepMinutes, () => Checked(d.SleepMinutes, 2, 120));
-        Put(Sensor + 3, (d.Ripple, d.LinearCorrection) != (c.Ripple, c.LinearCorrection), () => (1 - Bit(d.Ripple)) | (2 - 2 * Bit(d.LinearCorrection)));
+        Put(Sensor + 3, (d.Ripple, d.LinearCorrection) != (c.Ripple, c.LinearCorrection),
+            () => (image[Sensor + 3] & ~0x03) | (d.Ripple ? 0 : 0x01) | (d.LinearCorrection ? 0 : 0x02)); // the other bits are unknown
         Put(Sensor + 4, d.AngleDeg != c.AngleDeg, () => (sbyte)Checked(d.AngleDeg, -30, 30));
         Put(Sensor + 5, d.GlassMode != c.GlassMode, () => Bit(d.GlassMode));
         Put(Sensor + 6, d.LedLowPower != c.LedLowPower, () => Bit(d.LedLowPower));

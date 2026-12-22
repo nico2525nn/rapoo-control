@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using RapooControl.Services;
 
 namespace RapooControl.Device;
 
@@ -45,7 +46,7 @@ public sealed class MouseClient : IDisposable
     private readonly bool _fast;
     private Firmware? _firmware;
     private long _lastExchange;
-    private volatile bool _closed;
+    private readonly CancellationTokenSource _closing = new();
     private bool _vetted;
 
     private MouseClient(Endpoint endpoint, IHidDevice? command, IHidDevice? report, bool fast, Action<Notification> onNotification, Action<Exception> onReadFailed)
@@ -104,35 +105,34 @@ public sealed class MouseClient : IDisposable
         {
             return endpoint.Report is { } info ? provider.Open(info, write: false) : null;
         }
-        catch (DeviceException) when (!required)
+        catch (DeviceException ex) when (!required)
         {
+            AppLog.Warn("open notifications; battery and wake events fall back to polling", ex);
             return null;
         }
     }
 
     public bool IsPresentIn(IReadOnlyList<HidInfo> infos)
     {
-        var path = (_command is null ? Endpoint.Report : Endpoint.Command)?.Path;
-        return infos.Any(info => info.Path == path);
+        var key = (_command is null ? Endpoint.Report : Endpoint.Command)?.Key;
+        return infos.Any(info => info.Key == key);
     }
 
     private void ReadNotifications(IHidDevice report, Action<Notification> onNotification, Action<Exception> onReadFailed)
     {
-        while (!_closed)
+        while (!_closing.IsCancellationRequested)
         {
             try
             {
-                if (report.Read(TimeSpan.FromMilliseconds(500)) is { } packet && Notification.Parse(packet, Model.Spec.Family) is { } notification)
+                if (report.Read(TimeSpan.FromMilliseconds(500), _closing.Token) is { } packet && Notification.Parse(packet, Model.Spec.Family) is { } notification)
                 {
                     onNotification(notification);
                 }
             }
-            catch (Exception ex) when (ex is DeviceException or IOException or ObjectDisposedException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (!_closed)
-                {
-                    onReadFailed(ex);
-                }
+                // An exception that escapes a background thread ends the process, so the owner decides instead.
+                onReadFailed(ex);
                 return;
             }
         }
@@ -200,8 +200,12 @@ public sealed class MouseClient : IDisposable
             var response = Exchange(Protocol.Frame(Model, target, opcode, Model.Spec.Family == Family.Nordic54 ? [0x00] : []), write: false);
             return response[0] == Protocol.StatusOk ? Protocol.ParseFirmware(response) : null;
         }
-        catch (DeviceException)
+        catch (DeviceException ex)
         {
+            if (Model.Link == Link.Wired || target != 0xFF || Opcodes.Gen != 1)
+            {
+                AppLog.Warn($"read firmware version of {Model.Name} (target {target:X2})", ex);
+            }
             return null;
         }
     }
@@ -247,7 +251,7 @@ public sealed class MouseClient : IDisposable
     public int Apply(Changes changes)
     {
         EnsureVetted();
-        changes.Validate(Model, Opcodes);
+        changes.Validate(Model);
         var writes = new List<(int Address, byte[] Data, byte[] Current)>();
         if (changes.TouchesSettings)
         {
@@ -300,7 +304,7 @@ public sealed class MouseClient : IDisposable
             }
             catch (DeviceException ex) when (written > 0)
             {
-                throw new DeviceException(DeviceError.Partial, ex.Error.ToString());
+                throw new DeviceException(DeviceError.Partial, ex.Error.ToString(), ex);
             }
         }
         return written;
@@ -354,7 +358,7 @@ public sealed class MouseClient : IDisposable
             catch (DeviceException ex)
             {
                 failure = ex;
-                return write ? throw new DeviceException(DeviceError.ResultUnknown, ex.Error.ToString()) : null;
+                return write ? throw new DeviceException(DeviceError.ResultUnknown, ex.Error.ToString(), ex) : null;
             }
             finally
             {
@@ -362,21 +366,23 @@ public sealed class MouseClient : IDisposable
             }
 
             var status = response.Length > 0 ? response[0] : -1;
-            var settling = (status == Protocol.StatusPending && poll < BusyPolls - 1) || (status == Protocol.StatusUnsupported && poll < 2);
-            failure = new DeviceException(DeviceError.Io, $"status {status:X2}");
-            switch (settling)
+            if (status == Protocol.StatusOk)
             {
-                case true:
-                    Thread.Sleep(_fast ? 1 : 25);
-                    continue;
-                case false when status == Protocol.StatusOk:
-                    return response;
-                case false when write:
-                    throw new DeviceException(DeviceError.ResultUnknown, failure.Detail);
-                case false:
-                    // A read may legitimately end pending (asleep) or unsupported (other generation).
-                    return status is Protocol.StatusPending or Protocol.StatusUnsupported ? response : null;
+                failure = null;
+                return response;
             }
+            if ((status == Protocol.StatusPending && poll < BusyPolls - 1) || (status == Protocol.StatusUnsupported && poll < 2))
+            {
+                Thread.Sleep(_fast ? 1 : 25);
+                continue;
+            }
+            failure = new DeviceException(DeviceError.Io, $"status {status:X2}");
+            if (write)
+            {
+                throw new DeviceException(DeviceError.ResultUnknown, failure.Detail);
+            }
+            // A read may legitimately end pending (asleep) or unsupported (other generation).
+            return status is Protocol.StatusPending or Protocol.StatusUnsupported ? response : null;
         }
     }
 
@@ -393,9 +399,10 @@ public sealed class MouseClient : IDisposable
 
     public void Dispose()
     {
-        _closed = true;
-        _report?.Dispose();
+        // Stop the reader before closing its handle, so no read is ever in flight on a closed (or reused) one.
+        _closing.Cancel();
         _reader?.Join(TimeSpan.FromSeconds(2));
+        _report?.Dispose();
         _command?.Dispose();
     }
 }

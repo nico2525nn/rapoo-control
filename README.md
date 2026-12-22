@@ -8,7 +8,7 @@ gaming mice on Windows and Linux. One C# (Uno Platform) app; no vendor software.
 ## Supported mice
 
 The model list, PIDs, and per-model limits come from the official A HUB and
-RapooGameDev software. The header shows how far each mouse is trusted.
+RapooGameDev software. The Overview shows how far each mouse is trusted.
 
 | Level | Mice |
 |:--|:--|
@@ -37,10 +37,12 @@ as expected is treated as unsupported and never written.
   start-hidden, and sign-in start are in Settings.
 - 0-TX mode sends nothing to the mouse; turn it off to change settings.
 - Quit the official Rapoo software first; two programs cannot share the mouse.
+- Factory reset is offered only for verified mice.
+- Failures the app recovers from are written to `app.log` in
+  `%LocalAppData%\rapoo-vt9pro-4k` (Linux: `~/.local/share/rapoo-vt9pro-4k`).
 - Firmware updates launch the official updater you select; this app never flashes firmware.
 - Linux needs access to `/dev/hidraw`; Settings shows a one-line udev rule
   limited to the supported mice' PIDs.
-
 - Language: Settings. `RAPOO_LANG=ja` seeds the first launch; the saved
   choice wins afterwards.
 

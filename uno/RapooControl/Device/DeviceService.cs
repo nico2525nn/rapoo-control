@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
-
 using RapooControl.Services;
 
 namespace RapooControl.Device;
@@ -48,6 +48,7 @@ public sealed class DeviceService : IDisposable
 
     private readonly BlockingCollection<Action> _jobs = [];
     private readonly IHidProvider _hardware;
+
     /// <summary>RAPOO_DEMO_PID (hex) makes demo mode impersonate another catalog mouse.</summary>
     private readonly VirtualMouse _virtual = new(
         ushort.TryParse(Environment.GetEnvironmentVariable("RAPOO_DEMO_PID")?.Replace("0x", "", StringComparison.OrdinalIgnoreCase),
@@ -66,9 +67,17 @@ public sealed class DeviceService : IDisposable
     private readonly Dictionary<string, int> _silent = [];
 
     private const int SilentLimit = 3;
+
+    /// <summary>Win32 ERROR_CANCELLED: the user declined the elevation prompt.</summary>
+    private const int ErrorCancelled = 1223;
+
     private long _generation;
     private Process? _updater;
-    private DateTime _nextProbe, _nextPoll, _lastBatteryOk, _lastWake;
+    private TimeSpan _nextProbe, _nextPoll, _lastBatteryOk, _lastWake;
+
+    /// <summary>0-TX was on when demo mode started, so leaving the demo must not start sending to the real mouse.</summary>
+    private bool _passiveAfterDemo;
+
     private volatile Snapshot? _snapshot;
     private volatile DeviceState _state;
 
@@ -89,6 +98,9 @@ public sealed class DeviceService : IDisposable
 
     /// <summary>The last full read of the current mouse, or null.</summary>
     public Snapshot? Cached => _snapshot;
+
+    /// <summary>Monotonic, so a clock correction (a skewed RTC at sign-in) never stalls or bursts the timers.</summary>
+    private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
 
     // ---- public operations: each runs on the device thread ----
 
@@ -131,39 +143,68 @@ public sealed class DeviceService : IDisposable
         return Write(generation, new Changes(rate > 0 ? rate : null, preset.ToDpi(current.Dpi), preset.ToSensor(current), preset.ToButtons(current)));
     });
 
-    public Task<Snapshot> SetDemoAsync(bool demo) => Run(() =>
+    /// <summary>Succeeds even when no mouse answers afterwards; <see cref="State"/> says what is attached.</summary>
+    public Task SetDemoAsync(bool demo) => Run(() =>
     {
         EnsureNotUpdating();
-        Publish(_state with { Demo = demo, Mode = demo && _state.Mode == PollingMode.Passive ? PollingMode.Normal : _state.Mode });
+        if (demo == _state.Demo)
+        {
+            return true;
+        }
+        var mode = _state.Mode;
+        if (demo)
+        {
+            _passiveAfterDemo = mode == PollingMode.Passive;
+            mode = _passiveAfterDemo ? PollingMode.Normal : mode;
+        }
+        else if (_passiveAfterDemo)
+        {
+            _passiveAfterDemo = false;
+            mode = PollingMode.Passive;
+        }
+        Publish(_state with { Demo = demo, Mode = mode });
         Reconnect();
-        return Read();
+        return true;
     });
 
     public Task SetModeAsync(PollingMode mode) => Run(() =>
     {
         EnsureNotUpdating();
         var reopen = (mode == PollingMode.Passive) != (_state.Mode == PollingMode.Passive);
+        _passiveAfterDemo = false;
         Publish(_state with { Mode = mode });
-        SaveMode(mode);
         if (reopen)
         {
             Reconnect();
         }
-        _nextPoll = DateTime.UtcNow;
+        _nextPoll = Now;
+        SaveMode(mode); // last: a full disk is reported, but the open handles already match the mode
         return true;
     });
 
-    /// <summary>Releases the mouse to the official tool until it and its FirmwareExe child exit.</summary>
+    /// <summary>
+    /// Releases the mouse to the official tool until it and its FirmwareExe child exit.
+    /// Throws <see cref="OperationCanceledException"/> when the user declines the elevation prompt.
+    /// </summary>
     public Task LaunchUpdaterAsync(string path) => Run(() =>
     {
+        EnsureNotUpdating();
         if (!Path.IsPathFullyQualified(path) ||
             Path.GetFileName(path).ToLowerInvariant() is not ("rapoogamedev.exe" or "firmwareexe.exe"))
         {
             throw new DeviceException(DeviceError.Invalid, "RapooGameDev.exe / FirmwareExe.exe");
         }
         Close(new Connection.Updating());
-        _updater = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) })
-            ?? throw new DeviceException(DeviceError.Io, "the updater did not start");
+        _nextProbe = Now; // if the start fails, the next tick takes the mouse back
+        try
+        {
+            _updater = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path) })
+                ?? throw new DeviceException(DeviceError.Io, "the updater did not start");
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
+        {
+            throw new OperationCanceledException("The elevation prompt was declined.", ex);
+        }
         return true;
     });
 
@@ -181,7 +222,7 @@ public sealed class DeviceService : IDisposable
     private Task<T> Run<T>(Func<T> operation)
     {
         var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _jobs.Add(() =>
+        var accepted = Post(() =>
         {
             try
             {
@@ -192,7 +233,7 @@ public sealed class DeviceService : IDisposable
                 completion.SetException(ex);
             }
         });
-        return completion.Task;
+        return accepted ? completion.Task : Task.FromCanceled<T>(new CancellationToken(canceled: true));
     }
 
     private void Run()
@@ -205,39 +246,33 @@ public sealed class DeviceService : IDisposable
                 {
                     job();
                 }
-                Tick(DateTime.UtcNow);
+                Tick(Now);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // Any failure (a short reply, an OS error while enumerating) drops the connection; the probe retries.
-                // Anything that is not a DeviceException is a bug or an OS surprise, so it keeps its stack trace.
-                if (ex is DeviceException)
-                {
-                    AppLog.Warn("device thread", ex);
-                }
-                else
-                {
-                    AppLog.Error("device thread", ex);
-                }
+                AppLog.Failure("device thread", ex);
                 Close(new Connection.Searching((ex as DeviceException)?.Error ?? DeviceError.Io));
             }
         }
         Close(new Connection.Searching(null));
     }
 
-    /// <summary>For the notification thread: after shutdown the event is simply dropped.</summary>
-    private void Post(Action action)
+    /// <summary>Queues work for the device thread; false once the service is shutting down.</summary>
+    private bool Post(Action action)
     {
         try
         {
             _jobs.Add(action);
+            return true;
         }
         catch (InvalidOperationException)
         {
+            return false; // CompleteAdding was called
         }
     }
 
-    private void Tick(DateTime now)
+    private void Tick(TimeSpan now)
     {
         if (_updater is not null)
         {
@@ -247,6 +282,7 @@ public sealed class DeviceService : IDisposable
             {
                 return;
             }
+            _updater.Dispose();
             _updater = null;
             _nextProbe = now;
         }
@@ -288,16 +324,22 @@ public sealed class DeviceService : IDisposable
         {
             _client = MouseClient.Open(Provider, _rejected, _state.Mode == PollingMode.Passive, fast: _state.Demo,
                 n => Post(() => OnNotification(generation, n)),
-                _ => Post(() => { if (generation == _generation) { Reconnect(); } }));
+                ex => Post(() => OnReadFailed(generation, ex)));
         }
         catch (UnsupportedMouseException ex)
         {
             Close(new Connection.Unsupported(ex.Model));
             return;
         }
+        catch (DeviceException ex) when (ex.Error == DeviceError.NotFound)
+        {
+            Close(new Connection.Searching(null));
+            return;
+        }
         catch (DeviceException ex)
         {
-            Close(new Connection.Searching(ex.Error == DeviceError.NotFound ? null : ex.Error));
+            AppLog.Warn("open mouse", ex);
+            Close(new Connection.Searching(ex.Error));
             return;
         }
         _generation = generation;
@@ -334,13 +376,23 @@ public sealed class DeviceService : IDisposable
         Publish(_state with { Connection = next });
     }
 
+    /// <summary>The notification handle died, usually because the mouse was unplugged.</summary>
+    private void OnReadFailed(long generation, Exception ex)
+    {
+        if (generation == _generation)
+        {
+            AppLog.Failure("notification reader", ex);
+            Reconnect();
+        }
+    }
+
     private void OnNotification(long generation, Notification notification)
     {
         if (generation != _generation || _client is null)
         {
             return;
         }
-        var now = DateTime.UtcNow;
+        var now = Now;
         switch (notification)
         {
             case Notification.BatteryChanged { Battery: { } battery }:
@@ -356,7 +408,7 @@ public sealed class DeviceService : IDisposable
         }
     }
 
-    private void PollBattery(DateTime now)
+    private void PollBattery(TimeSpan now)
     {
         _nextPoll = now + (_state.Mode == PollingMode.LowFrequency ? TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(1));
         if (Client.ReadBattery() is { } battery)
@@ -369,7 +421,7 @@ public sealed class DeviceService : IDisposable
         }
     }
 
-    private void Online(Battery battery, DateTime now)
+    private void Online(Battery battery, TimeSpan now)
     {
         _lastBatteryOk = now;
         Update(c => c with { Battery = battery, Asleep = false });
@@ -387,7 +439,7 @@ public sealed class DeviceService : IDisposable
     }
 
     /// <summary>A busy dongle can answer "pending" right after a good reading; do not flash "asleep" for that.</summary>
-    private void Asleep(bool transient, DateTime now)
+    private void Asleep(bool transient, TimeSpan now)
     {
         if (transient && now - _lastBatteryOk < SleepGrace)
         {
@@ -420,7 +472,7 @@ public sealed class DeviceService : IDisposable
         }
         catch (DeviceException ex) when (ex.Error == DeviceError.Asleep)
         {
-            Asleep(transient: false, DateTime.UtcNow);
+            Asleep(transient: false, Now);
             throw;
         }
         catch (DeviceException ex) when (ex.Error == DeviceError.Io && !client.IsVetted)
@@ -472,7 +524,7 @@ public sealed class DeviceService : IDisposable
         }
         catch (DeviceException ex)
         {
-            throw new DeviceException(DeviceError.VerifyFailed, ex.Error.ToString());
+            throw new DeviceException(DeviceError.VerifyFailed, ex.Error.ToString(), ex);
         }
         return changes.IsAppliedTo(after) ? Remember(after) : throw new DeviceException(DeviceError.VerifyFailed);
     }
@@ -484,7 +536,7 @@ public sealed class DeviceService : IDisposable
             _silent.Remove(_client.Endpoint.Command.Key);
         }
         _snapshot = snapshot;
-        _lastBatteryOk = DateTime.UtcNow;
+        _lastBatteryOk = Now;
         var dpi = snapshot.Dpi.Stages[snapshot.Dpi.CurrentStage - 1].X;
         Update(c => c with { Battery = snapshot.Battery, Asleep = false, ActiveDpi = dpi, PollingRateHz = snapshot.PollingRateHz, Firmware = snapshot.Firmware });
         return snapshot;
@@ -534,11 +586,8 @@ public sealed class DeviceService : IDisposable
         }
     }
 
-    private void SaveMode(PollingMode mode)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-        File.WriteAllText(_settingsPath, mode == PollingMode.LowFrequency ? """{ "mode": "low_freq" }""" : """{ "mode": "normal" }""");
-    }
+    private void SaveMode(PollingMode mode) => AtomicFile.WriteAllText(
+        _settingsPath, mode == PollingMode.LowFrequency ? """{ "mode": "low_freq" }""" : """{ "mode": "normal" }""");
 
     /// <summary>Defers the platform check so an unsupported OS shows "not found" instead of failing to start.</summary>
     private sealed class LazyNativeProvider : IHidProvider

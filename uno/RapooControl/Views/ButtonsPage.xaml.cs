@@ -71,7 +71,7 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
         {
             assignment.RefreshLocalization();
         }
-        ViewModel.PropertyChanged += DeviceStatusChanged;
+        ViewModel.StatusChanged += DeviceStatusChanged;
         UpdateControls();
         if (HasMappings && _draft.Count > 0)
         {
@@ -87,19 +87,16 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
         }
     }
 
-    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.PropertyChanged -= DeviceStatusChanged;
+    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.StatusChanged -= DeviceStatusChanged;
 
-    private void DeviceStatusChanged(object? sender, PropertyChangedEventArgs e)
+    private void DeviceStatusChanged(object? sender, EventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.CanConfigureDevice) or nameof(MainViewModel.DeviceGeneration))
+        // A mouse that finishes connecting while the page is open fills it in.
+        if (_draft.Count == 0 && ViewModel.FreshSnapshot is { } fresh && _saved?.Generation != fresh.Generation)
         {
-            // A mouse that finishes connecting while the page is open fills it in.
-            if (_draft.Count == 0 && ViewModel.FreshSnapshot is { } fresh && _saved?.Generation != fresh.Generation)
-            {
-                Show(fresh);
-            }
-            UpdateControls();
+            Show(fresh);
         }
+        UpdateControls();
     }
 
     public Task ReloadAsync() => CanReload
@@ -244,8 +241,6 @@ public sealed partial class ButtonsPage : Page, IConfigPageActions
         AssignmentList.IsEnabled = ResetButton.IsEnabled = CanEdit;
         // The defaults are the VT9 Pro 4K's; other models' factory layouts are not known, so no reset offer for them.
         ResetButton.Visibility = _saved is null || _saved.Model.Support == Support.Verified ? Visibility.Visible : Visibility.Collapsed;
-        DeviceNotice.Text = ViewModel.SettingsNotice;
-        DeviceNotice.Visibility = DeviceNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ActionsChanged?.Invoke(this, EventArgs.Empty);
     }
 }

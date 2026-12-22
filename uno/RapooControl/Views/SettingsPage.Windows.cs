@@ -12,7 +12,7 @@ namespace RapooControl.Views;
 
 public sealed partial class SettingsPage
 {
-    private async void BrowseUpdater_Click(object sender, RoutedEventArgs e)
+    private async void OpenUpdater_Click(object sender, RoutedEventArgs e)
     {
         if (App.Instance.MainWindow is not { } window)
         {

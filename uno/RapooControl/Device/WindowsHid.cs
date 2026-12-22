@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
+using RapooControl.Services;
 
 namespace RapooControl.Device;
 
@@ -19,6 +20,7 @@ internal sealed partial class WindowsHid : IHidProvider
     private const int HidpStatusSuccess = 0x00110000;
     private const int ErrorSharingViolation = 32;
     private const int ErrorAccessDenied = 5;
+    private const int ErrorNoMoreItems = 259;
 
     // DEVPKEY_Device_ContainerId: one id shared by every interface of a physical device.
     private static readonly DevPropKey ContainerId = new(new Guid("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c"), 2);
@@ -45,7 +47,9 @@ internal sealed partial class WindowsHid : IHidProvider
                     found.Add(info);
                 }
             }
-            return found;
+            return Marshal.GetLastPInvokeError() is ErrorNoMoreItems
+                ? found
+                : throw new DeviceException(DeviceError.Io, $"enumerate: Win32 error {Marshal.GetLastPInvokeError()}");
         }
         finally
         {
@@ -84,6 +88,8 @@ internal sealed partial class WindowsHid : IHidProvider
             using var handle = CreateFileW(path, 0, ShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
             if (handle.IsInvalid || !HidD_GetPreparsedData(handle, out var preparsed))
             {
+                // Without a trace the mouse would simply be "not connected".
+                AppLog.Warn($"query HID collection {path}: Win32 error {Marshal.GetLastPInvokeError()}");
                 return null;
             }
             var caps = new byte[64];
@@ -139,7 +145,16 @@ internal sealed partial class WindowsHid : IHidProvider
                 _ => DeviceError.Io,
             }, $"Win32 error {error}");
         }
-        return new Device(handle, info, lease);
+        try
+        {
+            return new Device(handle, info, lease);
+        }
+        catch
+        {
+            handle.Dispose();
+            lease?.Dispose();
+            throw;
+        }
     }
 
     private sealed class Device(SafeFileHandle handle, HidInfo info, Mutex? lease) : IHidDevice
@@ -170,7 +185,7 @@ internal sealed partial class WindowsHid : IHidProvider
         /// safe because the caller is the dedicated report thread: it has no SynchronizationContext to deadlock on,
         /// the I/O completes on an IOCP thread, and no thread-pool thread is held. The guard keeps it that way.
         /// </summary>
-        public byte[]? Read(TimeSpan timeout)
+        public byte[]? Read(TimeSpan timeout, CancellationToken cancel)
         {
             if (SynchronizationContext.Current is not null || Thread.CurrentThread.IsThreadPoolThread)
             {
@@ -178,7 +193,8 @@ internal sealed partial class WindowsHid : IHidProvider
             }
             var stream = _reports ?? throw new InvalidOperationException("command handle");
             var buffer = new byte[Math.Max(info.InputLength, 64)];
-            using var cts = new CancellationTokenSource(timeout);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            cts.CancelAfter(timeout);
             try
             {
                 var count = stream.ReadAsync(buffer, cts.Token).AsTask().GetAwaiter().GetResult();

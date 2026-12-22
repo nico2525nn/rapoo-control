@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using RapooControl.Device;
+using RapooControl.Localization;
 
 namespace RapooControl.Tests;
 
@@ -88,10 +89,28 @@ public sealed class ProtocolTests
             Assert.That(() => Protocol.EncodeSettings(image, new Changes(Sensor: sensor with { SleepMinutes = 0 }), model, Opcodes.GenA),
                 Throws.TypeOf<DeviceException>().With.Property(nameof(DeviceException.Error)).EqualTo(DeviceError.Invalid));
             Assert.That(() => Protocol.EncodeSettings(image, new Changes(Sensor: sensor with { PressDebounce = 7 }), model, Opcodes.GenA), Throws.TypeOf<DeviceException>());
-            Assert.That(() => new Changes(PollingRateHz: 4000).Validate(Model.Reference(Link.Wired), Opcodes.GenA), Throws.TypeOf<DeviceException>(), "wired tops out at 1000 Hz");
+            Assert.That(() => new Changes(PollingRateHz: 4000).Validate(Model.Reference(Link.Wired)), Throws.TypeOf<DeviceException>(), "wired tops out at 1000 Hz");
             Assert.That(Protocol.EncodeDebounce(32, DebounceCodec.MsPlusTwo), Is.EqualTo(34));
         });
     }
+
+    [Test]
+    public void SensorFlags_KeepTheBitsNobodyHasDecoded()
+    {
+        var sensorBytes = (byte[])LiveSensor.Clone();
+        sensorBytes[3] = 0xA3;
+        var image = Image(LiveLod, sensorBytes);
+        var sensor = Protocol.DecodeSettings(image, Wireless, Opcodes.GenA).Sensor;
+        var next = Protocol.EncodeSettings(image, new Changes(Sensor: sensor with { LinearCorrection = true }), Wireless, Opcodes.GenA);
+        Assert.That(next[0x43], Is.EqualTo(0xA1), "only the linear correction bit moves");
+    }
+
+    [Test]
+    public void Firmware_ZeroMeansUnknown() => Assert.Multiple(() =>
+    {
+        Assert.That(Protocol.ParseFirmware([0x01, 125, 0, 0, 0]), Is.EqualTo("1.25"));
+        Assert.That(Protocol.ParseFirmware([0x01, 0, 0, 0, 0]), Is.Null);
+    });
 
     [Test]
     public void EnablingAStage_WritesItsValueEvenIfTheSlotWasUnset()
@@ -364,13 +383,59 @@ public sealed class DeviceServiceTests
         }
         var before = reads;
         await service.SetDemoAsync(true);
-        var back = Assert.ThrowsAsync<UnsupportedMouseException>(() => service.SetDemoAsync(false));
+        await service.SetDemoAsync(false);
         Assert.Multiple(() =>
         {
-            Assert.That(back!.Error, Is.EqualTo(DeviceError.Unsupported), "not 'no mouse'");
             Assert.That(reads, Is.EqualTo(before), "the rejected mouse is not read again");
             Assert.That(service.State.Connection, Is.TypeOf<Connection.Unsupported>());
         });
+    }
+
+    [Test]
+    public async Task Demo_EndsWithoutAMouseAndRestoresZeroTx()
+    {
+        var mouse = new VirtualMouse { Present = false };
+        var sent = 0;
+        mouse.OnCommand = _ => { Interlocked.Increment(ref sent); return true; };
+        using var service = Start(mouse);
+        await service.SetDemoAsync(true);
+        await service.SetDemoAsync(false);
+        Assert.That(service.State, Is.EqualTo(new DeviceState(new Connection.Searching(null), PollingMode.Normal, false)), "no mouse is not a failure");
+
+        await service.SetModeAsync(PollingMode.Passive);
+        mouse.Present = true;
+        await service.SetDemoAsync(true);
+        Assert.That(service.State.Mode, Is.EqualTo(PollingMode.Normal), "the demo itself is not locked");
+        await service.SetDemoAsync(false);
+        Assert.Multiple(() =>
+        {
+            Assert.That(service.State.Mode, Is.EqualTo(PollingMode.Passive));
+            Assert.That(sent, Is.Zero, "nothing is sent to the real mouse on the way back");
+        });
+    }
+
+    [Test]
+    public async Task ModeThatCannotBeSaved_IsReportedButInEffect()
+    {
+        var mouse = new VirtualMouse();
+        using var service = Start(mouse);
+        await Connected(service);
+        await service.SetModeAsync(PollingMode.Passive);
+        File.Delete(Path.Combine(_dir, "bridge-prefs.json"));
+        Directory.CreateDirectory(Path.Combine(_dir, "bridge-prefs.json", "blocker"));
+        Assert.CatchAsync<Exception>(() => service.SetModeAsync(PollingMode.Normal));
+        var snapshot = await service.ReadAsync();
+        Assert.That((service.State.Mode, snapshot.PollingRateHz), Is.EqualTo((PollingMode.Normal, 1000)), "the command handle was reopened");
+    }
+
+    [Test]
+    public async Task CallsAfterShutdown_AreCancelled()
+    {
+        var service = Start(new VirtualMouse());
+        Assert.That(service.Stop(), Is.True);
+        var read = service.ReadAsync();
+        await Task.WhenAny(read);
+        Assert.That(read.IsCanceled, Is.True);
     }
 
     [Test]
@@ -395,6 +460,26 @@ public sealed class DeviceServiceTests
         var target = (await Connected(source)) with { Model = Model.Find(0x4612)!, Opcodes = Opcodes.GenB };
         var sensor = saved.ToSensor(target with { Sensor = target.Sensor with { PressDebounce = 6, ReleaseDebounce = 5 } });
         Assert.That((sensor.PressDebounce, sensor.ReleaseDebounce), Is.EqualTo((6, 5)), "Gen-A steps are not Nordic54 steps");
+    }
+
+    [Test]
+    public async Task Presets_RejectBrokenFilesInsteadOfGuessing()
+    {
+        using var service = Start(new VirtualMouse());
+        var snapshot = await Connected(service);
+        var preset = Preset.From(snapshot, "a", null, DateTimeOffset.UnixEpoch);
+        var target = snapshot with { Sensor = snapshot.Sensor with { PressDebounce = 6 } };
+        Assert.That((preset with { DebounceCodec = "FutureCodec" }).ToSensor(target).PressDebounce, Is.EqualTo(6), "an unknown encoding means nothing here");
+        var wild = preset with { Buttons = [new Preset.ButtonJson(new Preset.SlotJson(0), new Preset.ActionJson([3, 0, 257, 0]))] };
+        Assert.That(() => wild.ToButtons(snapshot), Throws.TypeOf<DeviceException>(), "257 is not a byte");
+
+        var path = Path.Combine(_dir, "presets.json");
+        File.WriteAllText(path, """[{"id":"x","name":"no dpi"}]""");
+        Assert.ThrowsAsync<LocalizedException>(() => service.ApplyPresetAsync(snapshot.Generation, "x"));
+        File.WriteAllText(path, "[{ broken");
+        Assert.ThrowsAsync<LocalizedException>(service.ListPresetsAsync);
+        Assert.ThrowsAsync<LocalizedException>(() => service.SavePresetAsync("b", null));
+        Assert.That(File.ReadAllText(path), Is.EqualTo("[{ broken"), "a broken file is never overwritten");
     }
 
     [Test]

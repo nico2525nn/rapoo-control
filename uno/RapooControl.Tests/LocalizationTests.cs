@@ -181,6 +181,7 @@ public sealed partial class LocalizationTests
             Assert.That(english.ActionLabel(ButtonAction.Of("left_click")), Is.EqualTo("Mouse · Left Click"));
             Assert.That(japanese.ActionLabel(ButtonAction.Of("left_click")), Is.EqualTo("マウス · 左クリック"));
             Assert.That(english.ActionLabel(ButtonAction.Of("disabled")), Is.EqualTo("Disabled"));
+            Assert.That(english.ActionLabel(new ButtonAction(0, 0, 0, 0)), Is.EqualTo("Disabled"), "an all-zero slot");
             Assert.That(english.ActionLabel(ButtonAction.Keyboard(KeyModifiers.None, 0)), Is.EqualTo("No key"));
             Assert.That(japanese.ActionLabel(ButtonAction.Keyboard(KeyModifiers.None, 0)), Is.EqualTo("キー入力なし"));
             Assert.That(english.ActionLabel(ButtonAction.Keyboard(KeyModifiers.Ctrl | KeyModifiers.Shift, 0x15)),
@@ -262,6 +263,11 @@ public sealed partial class LocalizationTests
             var system = new LocalizationService(path);
             system.Initialize(persist: true, environment: null, system: AppLanguage.Japanese);
             Assert.That(system.Language, Is.EqualTo(AppLanguage.Japanese));
+
+            File.WriteAllText(path, "[]");
+            var array = new LocalizationService(path);
+            array.Initialize(persist: true, environment: AppLanguage.English, system: AppLanguage.Japanese);
+            Assert.That(array.Language, Is.EqualTo(AppLanguage.English), "valid JSON of the wrong shape falls back too");
 
             File.WriteAllText(path, "not json");
             var malformed = new LocalizationService(path);

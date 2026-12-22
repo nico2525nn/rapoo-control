@@ -11,9 +11,10 @@
 
     <ScrollViewer>
         <StackPanel Style="{StaticResource SettingsPageLayout}">
-            <TextBlock Style="{StaticResource SettingsPageTitleStyle}" loc:Localize.TextKey="Buttons" />
-
-            <TextBlock x:Name="DeviceNotice" Style="{StaticResource PageSubtitleStyle}" Visibility="Collapsed" />
+            <TextBlock
+                Style="{StaticResource PageSubtitleStyle}"
+                Text="{x:Bind ViewModel.SettingsNotice, Mode=OneWay}"
+                Visibility="{x:Bind ViewModel.HasSettingsNotice, Mode=OneWay}" />
             <TextBlock
                 AutomationProperties.LiveSetting="Polite"
                 Style="{StaticResource PageSubtitleStyle}"

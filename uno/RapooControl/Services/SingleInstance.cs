@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -13,6 +15,7 @@ namespace RapooControl.Services;
 public sealed class SingleInstance : IDisposable
 {
     private static readonly TimeSpan ClientTimeout = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan OwnerTimeout = TimeSpan.FromSeconds(15);
 
     private readonly string _lockPath = Path.Combine(AppPaths.DataDirectory, "uno-instance.lock");
     private readonly string _portPath = Path.Combine(AppPaths.DataDirectory, "uno-instance.port");
@@ -29,7 +32,7 @@ public sealed class SingleInstance : IDisposable
     public bool TryAcquire(bool requestShow)
     {
         Directory.CreateDirectory(AppPaths.DataDirectory);
-        var deadline = DateTime.UtcNow.AddSeconds(15);
+        var started = Stopwatch.GetTimestamp();
         while (true)
         {
             try
@@ -43,7 +46,7 @@ public sealed class SingleInstance : IDisposable
                 {
                     return false;
                 }
-                if (DateTime.UtcNow > deadline)
+                if (Stopwatch.GetElapsedTime(started) > OwnerTimeout)
                 {
                     throw new LocalizedException(StringKey.SingleInstanceNotResponding, ex);
                 }
@@ -95,14 +98,14 @@ public sealed class SingleInstance : IDisposable
     {
         try
         {
-            var owner = File.ReadAllText(_portPath).Split(':');
-            using var client = new TcpClient();
-            if (!client.ConnectAsync(IPAddress.Loopback, int.Parse(owner[1], System.Globalization.CultureInfo.InvariantCulture)).Wait(ClientTimeout))
+            if (!TryReadOwner(out var processId, out var port))
             {
-                return false;
+                return false; // the owner has not written the file yet, or is gone
             }
+            using var client = new TcpClient();
+            client.Connect(IPAddress.Loopback, port); // loopback answers or refuses by itself; no timeout needed
 #if WINDOWS
-            _ = AllowSetForegroundWindow(int.Parse(owner[0], System.Globalization.CultureInfo.InvariantCulture));
+            _ = AllowSetForegroundWindow(processId);
 #endif
             using var stream = client.GetStream();
             stream.ReadTimeout = stream.WriteTimeout = (int)ClientTimeout.TotalMilliseconds;
@@ -111,10 +114,19 @@ public sealed class SingleInstance : IDisposable
             writer.WriteLine(requestShow ? "show" : "ping");
             return reader.ReadLine() == "ok";
         }
-        catch (Exception ex) when (ex is IOException or SocketException or FormatException or IndexOutOfRangeException or AggregateException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or SocketException or UnauthorizedAccessException)
         {
             return false;
         }
+    }
+
+    /// <summary>The port file holds "process id:port".</summary>
+    private bool TryReadOwner(out int processId, out int port)
+    {
+        (processId, port) = (0, 0);
+        return File.Exists(_portPath) && File.ReadAllText(_portPath).Split(':') is [var id, var number] &&
+            int.TryParse(id, CultureInfo.InvariantCulture, out processId) &&
+            int.TryParse(number, CultureInfo.InvariantCulture, out port) && port is > 0 and <= IPEndPoint.MaxPort;
     }
 
     private async Task AcceptAsync(TcpListener listener)
@@ -141,20 +153,30 @@ public sealed class SingleInstance : IDisposable
             {
                 try
                 {
-                    using var stream = client.GetStream();
-                    stream.ReadTimeout = stream.WriteTimeout = (int)ClientTimeout.TotalMilliseconds;
-                    using var reader = new StreamReader(stream);
-                    using var writer = new StreamWriter(stream) { AutoFlush = true };
-                    using var timeout = new CancellationTokenSource(ClientTimeout);
-                    var request = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
-                    await writer.WriteLineAsync(request == "ping" || (request == "show" && Show()) ? "ok" : "no").ConfigureAwait(false);
+                    await AnswerAsync(client).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is IOException or OperationCanceledException)
                 {
                     // The duplicate gave up or never spoke; it will retry.
                 }
+                catch (Exception ex)
+                {
+                    AppLog.Error("single-instance request", ex); // one bad request must not end activation
+                }
             }
         }
+    }
+
+    private async Task AnswerAsync(TcpClient client)
+    {
+        // Socket timeouts do not apply to async calls, so one token bounds the whole exchange.
+        using var timeout = new CancellationTokenSource(ClientTimeout);
+        using var stream = client.GetStream();
+        using var reader = new StreamReader(stream);
+        using var writer = new StreamWriter(stream) { AutoFlush = true };
+        var request = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
+        var answer = request == "ping" || (request == "show" && Show()) ? "ok" : "no";
+        await writer.WriteLineAsync(answer.AsMemory(), timeout.Token).ConfigureAwait(false);
     }
 
     private bool Show()

@@ -10,15 +10,22 @@ namespace RapooControl;
 
 public sealed partial class MainPage : Page
 {
-    private static readonly Dictionary<string, StringKey> Titles = new()
+    private const string HomeTag = "overview";
+
+    /// <summary>Every navigation item's Tag in the XAML names one of these.</summary>
+    private static readonly Dictionary<string, (StringKey Title, Type Page)> Pages = new()
     {
-        ["overview"] = StringKey.Overview, ["dpi"] = StringKey.Dpi, ["sensor"] = StringKey.Sensor,
-        ["buttons"] = StringKey.Buttons, ["profiles"] = StringKey.Profiles, ["settings"] = StringKey.Settings,
+        [HomeTag] = (StringKey.Overview, typeof(OverviewPage)),
+        ["dpi"] = (StringKey.Dpi, typeof(DpiPage)),
+        ["sensor"] = (StringKey.Sensor, typeof(SensorPage)),
+        ["buttons"] = (StringKey.Buttons, typeof(ButtonsPage)),
+        ["profiles"] = (StringKey.Profiles, typeof(ProfilesPage)),
+        ["settings"] = (StringKey.Settings, typeof(SettingsPage)),
     };
 
     private IConfigPageActions? _activeActions;
     private bool _runningAction;
-    private string _tag = "overview";
+    private string _tag = HomeTag;
 
     public MainViewModel ViewModel => App.Instance.ViewModel;
 
@@ -39,7 +46,7 @@ public sealed partial class MainPage : Page
             {
                 NavView.SelectedItem = NavView.MenuItems[0];
             }
-            NavigateTo("overview");
+            NavigateTo(HomeTag);
             UpdateActionButtons();
         };
     }
@@ -52,21 +59,13 @@ public sealed partial class MainPage : Page
         }
     }
 
-    private void UpdateTitle() => PageTitle.Text = LocalizationService.Instance.Get(Titles.GetValueOrDefault(_tag, StringKey.Overview));
+    private void UpdateTitle() => PageTitle.Text = LocalizationService.Instance.Get(Pages[_tag].Title);
 
     private void NavigateTo(string tag)
     {
         _tag = tag;
         UpdateTitle();
-        var type = tag switch
-        {
-            "dpi" => typeof(DpiPage),
-            "sensor" => typeof(SensorPage),
-            "buttons" => typeof(ButtonsPage),
-            "profiles" => typeof(ProfilesPage),
-            "settings" => typeof(SettingsPage),
-            _ => typeof(OverviewPage),
-        };
+        var type = Pages[tag].Page;
         if (ContentFrame.CurrentSourcePageType != type)
         {
             ContentFrame.Navigate(type);

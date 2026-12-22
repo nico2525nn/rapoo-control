@@ -1,11 +1,12 @@
 #if WINDOWS
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace RapooControl.Services;
 
-/// <summary>Inputs for the tray icon, mirroring the Go icon.VisualSpec.</summary>
+/// <summary>What the tray icon shows; equal specs draw the same icon.</summary>
 internal readonly record struct TrayIconSpec(
     bool Connected,
     bool HasBattery,
@@ -14,8 +15,7 @@ internal readonly record struct TrayIconSpec(
     bool Sleeping);
 
 /// <summary>
-/// Draws the same crisp, transparent battery-percentage icon as the Wails dock
-/// tray: large 7-segment digits with a dark halo and a colored bar along the
+/// Draws a crisp, transparent battery-percentage icon: large 7-segment digits with a dark halo and a colored bar along the
 /// bottom. Rendering at the system small-icon size keeps the text readable.
 /// </summary>
 internal static class TrayIconRenderer
@@ -48,8 +48,6 @@ internal static class TrayIconRenderer
         return Math.Max(16, size);
     }
 
-    public static Icon Render(TrayIconSpec spec) => Render(GetTraySize(), spec);
-
     public static Icon Render(int size, TrayIconSpec spec)
     {
         using var bitmap = RenderBitmap(size, spec);
@@ -73,7 +71,7 @@ internal static class TrayIconRenderer
         var text = "--";
         if (spec.Connected && spec.HasBattery)
         {
-            text = FormatPercentage(Math.Clamp(spec.Percentage, 0, 100));
+            text = Math.Clamp(spec.Percentage, 0, 100).ToString(CultureInfo.InvariantCulture);
         }
 
         var (foreground, bar) = ChoosePalette(spec);
@@ -102,9 +100,6 @@ internal static class TrayIconRenderer
         DrawOutlinedDigits(bitmap, size, barY - 1, text, foreground);
         return bitmap;
     }
-
-    private static string FormatPercentage(int value) =>
-        value == 100 ? "100" : value >= 10 ? $"{value / 10}{value % 10}" : $"{value}";
 
     private static (Color Foreground, Color Bar) ChoosePalette(TrayIconSpec spec)
     {

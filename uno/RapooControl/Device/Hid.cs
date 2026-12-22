@@ -16,10 +16,10 @@ public interface IHidDevice : IDisposable
     byte[] GetInputReport(byte reportId, int length);
 
     /// <summary>
-    /// One interrupt report, or null on timeout. Throws <see cref="ObjectDisposedException"/> once closed.
+    /// One interrupt report, or null on timeout or cancellation (a cancelled read ends within <paramref name="timeout"/>).
     /// Blocks the caller: only the dedicated report thread calls it, never a UI or thread-pool thread.
     /// </summary>
-    byte[]? Read(TimeSpan timeout);
+    byte[]? Read(TimeSpan timeout, CancellationToken cancel);
 }
 
 public interface IHidProvider

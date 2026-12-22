@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using RapooControl.Services;
 
 namespace RapooControl.Device;
@@ -15,6 +16,8 @@ internal sealed class LinuxHid : IHidProvider
     private const int NonBlocking = 0x0800;
     private const int CloseOnExec = 0x80000;
     private const short PollIn = 0x0001;
+    private const int Eintr = 4;
+    private const int Eagain = 11;
     private const int Eacces = 13;
     private const int Ebusy = 16;
     private const int LockExclusive = 2;
@@ -39,8 +42,8 @@ internal sealed class LinuxHid : IHidProvider
                 .Select(line => line.Split('=', 2)).Where(kv => kv.Length == 2)
                 .GroupBy(kv => kv[0]).ToDictionary(g => g.Key, g => g.First()[1]);
             if (!uevent.TryGetValue("HID_ID", out var id) || id.Split(':') is not [_, var vid, var pidText] ||
-                Convert.ToUInt32(vid, 16) != Protocol.VendorId ||
-                (ushort)Convert.ToUInt32(pidText, 16) is var pid && !Endpoint.IsSupported(pid) ||
+                !TryHex(vid, out var vendor) || vendor != Protocol.VendorId ||
+                !TryHex(pidText, out var product) || (ushort)product is var pid && !Endpoint.IsSupported(pid) ||
                 InterfaceNumber(device) != 1)
             {
                 continue;
@@ -50,6 +53,9 @@ internal sealed class LinuxHid : IHidProvider
         }
         return found;
     }
+
+    private static bool TryHex(string text, out uint value) =>
+        uint.TryParse(text.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
 
     /// <summary>
     /// A sysfs attribute, or null when it is absent (normal while walking up the device tree) or unreadable.
@@ -78,7 +84,7 @@ internal sealed class LinuxHid : IHidProvider
         {
             if (ReadSysfs(Path.Combine(dir, "bInterfaceNumber")) is { } text)
             {
-                return int.TryParse(text.Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var number) ? number : -1;
+                return TryHex(text, out var number) ? (int)number : -1;
             }
         }
         return -1;
@@ -92,12 +98,13 @@ internal sealed class LinuxHid : IHidProvider
         {
             throw Failure(Marshal.GetLastPInvokeError(), $"open {info.Path}");
         }
-        if (write && flock(fd, LockExclusive | LockNonBlocking) < 0)
+        var handle = new SafeFileHandle(fd, ownsHandle: true);
+        if (write && flock(handle, LockExclusive | LockNonBlocking) < 0)
         {
-            _ = close(fd);
+            handle.Dispose();
             throw new DeviceException(DeviceError.Busy, "another program owns the command channel");
         }
-        return new Device(fd);
+        return new Device(handle);
     }
 
     private static DeviceException Failure(int errno, string what) => new(errno switch
@@ -107,16 +114,15 @@ internal sealed class LinuxHid : IHidProvider
         _ => DeviceError.Io,
     }, $"{what}: errno {errno}");
 
-    private sealed class Device(int fd) : IHidDevice
+    /// <summary>The safe handle keeps the descriptor open while a call is in flight, so its number is never reused under one.</summary>
+    private sealed class Device(SafeFileHandle handle) : IHidDevice
     {
-        private int _fd = fd;
-
         // _IOC(READ|WRITE, 'H', nr, len): HIDIOCGINPUT is nr 0x0A, HIDIOCSOUTPUT is nr 0x0B.
         private static nuint Ioctl(int nr, int length) => (nuint)((3u << 30) | ((uint)length << 16) | ('H' << 8) | (uint)nr);
 
         public void SetOutputReport(byte[] data)
         {
-            if (ioctl(Fd, Ioctl(0x0B, data.Length), data) < 0)
+            if (ioctl(handle, Ioctl(0x0B, data.Length), data) < 0)
             {
                 throw Failure(Marshal.GetLastPInvokeError(), "HIDIOCSOUTPUT");
             }
@@ -126,32 +132,56 @@ internal sealed class LinuxHid : IHidProvider
         {
             var buffer = new byte[Math.Max(length, 33)];
             buffer[0] = reportId;
-            var count = ioctl(Fd, Ioctl(0x0A, buffer.Length), buffer);
-            return count > 0 ? buffer[..count] : throw Failure(Marshal.GetLastPInvokeError(), "HIDIOCGINPUT");
+            var count = ioctl(handle, Ioctl(0x0A, buffer.Length), buffer);
+            return count switch
+            {
+                > 0 => buffer[..count],
+                0 => throw new DeviceException(DeviceError.Io, "HIDIOCGINPUT: empty report"),
+                _ => throw Failure(Marshal.GetLastPInvokeError(), "HIDIOCGINPUT"),
+            };
         }
 
-        public byte[]? Read(TimeSpan timeout)
+        /// <summary>poll cannot be woken by the token; the caller's short timeout bounds the wait instead.</summary>
+        public byte[]? Read(TimeSpan timeout, CancellationToken cancel)
         {
-            var fds = new PollFd { Fd = Fd, Events = PollIn };
-            if (poll(ref fds, 1, (int)timeout.TotalMilliseconds) <= 0)
+            if (cancel.IsCancellationRequested || !Poll((int)timeout.TotalMilliseconds))
             {
                 return null;
             }
             var buffer = new byte[64];
-            var count = (int)read(Fd, buffer, buffer.Length);
-            return count >= 0 ? buffer[..count] : throw Failure(Marshal.GetLastPInvokeError(), "read");
+            var count = (int)read(handle, buffer, buffer.Length);
+            if (count > 0)
+            {
+                return buffer[..count];
+            }
+            var errno = count == 0 ? 0 : Marshal.GetLastPInvokeError();
+            return errno is Eintr or Eagain ? null : throw Failure(errno, "read"); // 0: the node reached end of file (unplugged)
         }
 
-        private int Fd => _fd >= 0 ? _fd : throw new ObjectDisposedException(nameof(LinuxHid));
-
-        public void Dispose()
+        private bool Poll(int milliseconds)
         {
-            var fd = Interlocked.Exchange(ref _fd, -1);
-            if (fd >= 0)
+            var added = false;
+            try
             {
-                _ = close(fd);
+                handle.DangerousAddRef(ref added);
+                var fds = new PollFd { Fd = (int)handle.DangerousGetHandle(), Events = PollIn };
+                var ready = poll(ref fds, 1, milliseconds);
+                if (ready < 0 && Marshal.GetLastPInvokeError() is not Eintr and var errno)
+                {
+                    throw Failure(errno, "poll");
+                }
+                return ready > 0;
+            }
+            finally
+            {
+                if (added)
+                {
+                    handle.DangerousRelease();
+                }
             }
         }
+
+        public void Dispose() => handle.Dispose();
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -166,17 +196,14 @@ internal sealed class LinuxHid : IHidProvider
     private static extern int open(byte[] nulTerminatedPath, int flags);
 
     [DllImport("libc", SetLastError = true)]
-    private static extern int close(int fd);
+    private static extern int flock(SafeFileHandle fd, int operation);
 
     [DllImport("libc", SetLastError = true)]
-    private static extern int flock(int fd, int operation);
-
-    [DllImport("libc", SetLastError = true)]
-    private static extern int ioctl(int fd, nuint request, byte[] buffer);
+    private static extern int ioctl(SafeFileHandle fd, nuint request, byte[] buffer);
 
     [DllImport("libc", SetLastError = true)]
     private static extern int poll(ref PollFd fds, nuint count, int timeout);
 
     [DllImport("libc", SetLastError = true)]
-    private static extern nint read(int fd, byte[] buffer, nint count);
+    private static extern nint read(SafeFileHandle fd, byte[] buffer, nint count);
 }

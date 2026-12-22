@@ -11,54 +11,35 @@ public static class TrayVisibility
 {
     private const string SettingsKey = @"Control Panel\NotifyIconSettings";
 
-    public static bool Promote(string? executablePath)
+    /// <summary>Best effort: a failure is logged and the icon stays available in the overflow.</summary>
+    public static void Promote(string executablePath)
     {
-        if (string.IsNullOrWhiteSpace(executablePath))
-        {
-            return false;
-        }
-
-        var promoted = false;
         try
         {
-            using var root = Registry.CurrentUser.OpenSubKey(SettingsKey, writable: true);
-            if (root is null)
+            using var root = Registry.CurrentUser.OpenSubKey(SettingsKey);
+            foreach (var name in root?.GetSubKeyNames() ?? [])
             {
-                return false;
-            }
-
-            foreach (var name in root.GetSubKeyNames())
-            {
-                using var item = root.OpenSubKey(name, writable: true);
-                if (item?.GetValue("ExecutablePath") is not string path)
-                {
-                    continue;
-                }
-                if (!string.Equals(
-                        Path.GetFullPath(path),
-                        Path.GetFullPath(executablePath),
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                // Only set the default when Windows has no preference yet.
-                // If the user explicitly hid the icon (0), keep that choice.
-                if (item.GetValue("IsPromoted") is null)
-                {
-                    item.SetValue("IsPromoted", 1, RegistryValueKind.DWord);
-                    promoted = true;
-                }
+                PromoteEntry($@"{SettingsKey}\{name}", executablePath);
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            // Best effort; the icon remains available in the overflow.
             AppLog.Warn("promote tray icon", ex);
         }
+    }
 
-        return promoted;
+    /// <summary>The key lists every app that ever had an icon; only our own entry is opened for writing.</summary>
+    private static void PromoteEntry(string key, string executablePath)
+    {
+        using var entry = Registry.CurrentUser.OpenSubKey(key);
+        // Only set the default while Windows has no preference: 0 means the user hid the icon.
+        if (entry?.GetValue("ExecutablePath") is string path &&
+            string.Equals(path, executablePath, StringComparison.OrdinalIgnoreCase) &&
+            entry.GetValue("IsPromoted") is null)
+        {
+            using var writable = Registry.CurrentUser.OpenSubKey(key, writable: true);
+            writable?.SetValue("IsPromoted", 1, RegistryValueKind.DWord);
+        }
     }
 }
-
 #endif

@@ -17,6 +17,9 @@ public partial class App : Application
 
     public Window? MainWindow { get; private set; }
 
+    /// <summary>The release smoke check: nothing is saved and nothing in the user's profile is touched.</summary>
+    internal static bool IsSmokeCheck => Environment.GetEnvironmentVariable("RAPOO_SMOKE") == "1";
+
     private readonly bool _startHidden;
     private bool _closing;
 
@@ -27,13 +30,12 @@ public partial class App : Application
         UnhandledException += (_, e) => AppLog.Error("unhandled (UI thread)", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Error("unhandled", e.ExceptionObject as Exception ?? new InvalidOperationException($"{e.ExceptionObject}"));
         TaskScheduler.UnobservedTaskException += (_, e) => AppLog.Error("unobserved task", e.Exception);
-        var smoke = Environment.GetEnvironmentVariable("RAPOO_SMOKE") == "1";
-        LocalizationService.Instance.Initialize(persist: !smoke);
-        DesktopPreferences.Current.Load();
-        if (smoke)
+        LocalizationService.Instance.Initialize(persist: !IsSmokeCheck);
+        if (IsSmokeCheck)
         {
             DesktopPreferences.Current.UseSmokeDefaults();
         }
+        DesktopPreferences.Current.Load();
 
         _startHidden = ShouldStartHidden();
         try
@@ -63,6 +65,9 @@ public partial class App : Application
         {
             Title = "Rapoo Control",
         };
+        // Before any page binds: device events must reach the view models on the UI thread only.
+        ViewModel.AttachDispatcher(action =>
+            MainWindow.DispatcherQueue.TryEnqueue(() => action()));
         var page = new MainPage();
         MainWindow.Content = page;
         MainWindow.Activated += OnFirstWindowActivation;
@@ -75,8 +80,6 @@ public partial class App : Application
         MainWindow.ExtendsContentIntoTitleBar = true;
         MainWindow.SetTitleBar(page.TitleBarDragRegion);
 #endif
-        ViewModel.AttachDispatcher(action =>
-            MainWindow.DispatcherQueue.TryEnqueue(() => action()));
         SingleInstance.Current.SetShowHandler(
             () => !_closing &&
                   MainWindow is { } window &&
@@ -134,7 +137,7 @@ public partial class App : Application
 
     /// <summary>
     /// The presenter takes raw pixels, so the limit follows the monitor's scale. On Windows the scale comes
-    /// from the window itself: the XamlRoot is not ready at first activation, and a 1.0 guess halves the limit at 125 %.
+    /// from the window itself: the XamlRoot is not ready at first activation, and guessing 1.0 leaves the limit too small on a scaled monitor.
     /// </summary>
     private void ApplyMinimumSize()
     {
@@ -152,10 +155,7 @@ public partial class App : Application
 
     private static bool ShouldStartHidden()
     {
-        if (string.Equals(
-            Environment.GetEnvironmentVariable("RAPOO_START_HIDDEN"),
-            "1",
-            StringComparison.OrdinalIgnoreCase))
+        if (Environment.GetEnvironmentVariable("RAPOO_START_HIDDEN") == "1")
         {
             return true;
         }

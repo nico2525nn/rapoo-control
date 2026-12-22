@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using RapooControl.Localization;
+using RapooControl.Services;
 
 namespace RapooControl.Device;
 
@@ -35,14 +37,18 @@ public sealed record Preset(
     /// <summary>Older files listed only the active stages; missing slots keep the device's current value.</summary>
     public DpiConfig ToDpi(DpiConfig current) =>
         new(Dpi.StageCount, Dpi.CurrentStage, Enumerable.Range(0, DpiConfig.Slots)
-            .Select(i => (Dpi.AllStages is { Count: DpiConfig.Slots } all ? all : Dpi.Stages).ElementAtOrDefault(i) is { } s
+            .Select(i => (Dpi.AllStages is { Count: DpiConfig.Slots } all ? all : Dpi.Stages ?? Dpi.AllStages ?? []).ElementAtOrDefault(i) is { } s
                 ? new DpiStage(i + 1, s.X, s.Y)
                 : current.Stages[i])
             .ToArray());
 
-    /// <summary>Presets before v1.8 come from a VT9 Pro 4K, whose debounce encoding follows the command generation.</summary>
-    private DebounceCodec SavedCodec => Enum.TryParse<DebounceCodec>(DebounceCodec, out var codec) ? codec
-        : ProtocolGen == 1 ? Device.DebounceCodec.HalfMsSteps : Device.DebounceCodec.MsPlusTwo;
+    /// <summary>
+    /// Presets before v2.0 name no encoding and come from a VT9 Pro 4K, whose encoding follows the command generation.
+    /// Null for a name this version does not know: its numbers mean nothing here.
+    /// </summary>
+    private DebounceCodec? SavedCodec =>
+        DebounceCodec is null ? ProtocolGen == 1 ? Device.DebounceCodec.HalfMsSteps : Device.DebounceCodec.MsPlusTwo
+        : Enum.TryParse<DebounceCodec>(DebounceCodec, out var codec) ? codec : null;
 
     /// <summary>Debounce values only carry over between mice that store them the same way; otherwise the current ones stay.</summary>
     public SensorConfig ToSensor(Snapshot target)
@@ -68,8 +74,8 @@ public sealed record Preset(
     /// does not list (a preset from another model) keeps its current action.
     /// </summary>
     public IReadOnlyList<ButtonMapping>? ToButtons(Snapshot current) => Buttons is not { Count: > 0 } buttons ? null :
-        current.Buttons.Select(mapping => buttons.FirstOrDefault(b => b.Slot.Id == mapping.Slot.Id) is not { } saved ? mapping :
-            saved.Action.Raw is { Length: 4 } raw
+        current.Buttons.Select(mapping => buttons.FirstOrDefault(b => b.Slot?.Id == mapping.Slot.Id) is not { } saved ? mapping :
+            saved.Action?.Raw is { Length: 4 } raw && raw.All(b => b is >= 0 and <= 0xFF)
                 ? mapping with { Action = ButtonAction.From(raw.Select(b => (byte)b).ToArray()) }
                 : throw new DeviceException(DeviceError.Invalid, $"button {mapping.Slot.Id}")).ToArray();
 
@@ -95,24 +101,34 @@ public sealed class PresetStore(string directory)
 
     public IReadOnlyList<Preset> List() => Load().OrderByDescending(p => p.UpdatedAt).ToArray();
 
-    public Preset Get(string id) => Load().FirstOrDefault(p => p.Id == id)
-        ?? throw new DeviceException(DeviceError.Invalid, "preset not found");
+    public Preset Get(string id) => Load().FirstOrDefault(p => p.Id == id) switch
+    {
+        null => throw new DeviceException(DeviceError.Invalid, "preset not found"),
+        // The nullable annotations are only a promise: a hand-edited file can leave whole objects out.
+        { Dpi: null } or { Dpi: { Stages: null, AllStages: null } } or { Sensor: null } =>
+            throw new LocalizedException(StringKey.PresetsUnreadable),
+        var preset => preset,
+    };
 
     public void Save(Preset preset) => Store(Load().Where(p => p.Id != preset.Id).Append(preset).ToArray());
 
     public void Delete(string id) => Store(Load().Where(p => p.Id != id).ToArray());
 
-    private List<Preset> Load() => File.Exists(_path)
-        ? JsonSerializer.Deserialize(File.ReadAllText(_path), PresetJson.Default.ListPreset) ?? []
-        : [];
-
-    private void Store(IReadOnlyList<Preset> presets)
+    /// <summary>A file that does not parse is an error, not an empty list: saving over it would lose every preset.</summary>
+    private List<Preset> Load()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var temporary = _path + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(presets.OrderBy(p => p.CreatedAt).ToList(), PresetJson.Default.ListPreset));
-        File.Move(temporary, _path, overwrite: true);
+        try
+        {
+            return File.Exists(_path) ? JsonSerializer.Deserialize(File.ReadAllText(_path), PresetJson.Default.ListPreset) ?? [] : [];
+        }
+        catch (JsonException ex)
+        {
+            throw new LocalizedException(StringKey.PresetsUnreadable, ex);
+        }
     }
+
+    private void Store(IReadOnlyList<Preset> presets) => AtomicFile.WriteAllText(
+        _path, JsonSerializer.Serialize(presets.OrderBy(p => p.CreatedAt).ToList(), PresetJson.Default.ListPreset));
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]

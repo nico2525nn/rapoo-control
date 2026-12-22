@@ -43,7 +43,12 @@ public sealed class PageFeedback : ObservableObject
     public void Show(StringKey key, params object?[] arguments) =>
         SetMessage(new LocalizedText(key, arguments));
 
-    public void ShowError(Exception exception) => SetMessage(_loc.ToLocalizedText(exception));
+    /// <summary>The message may be generic, so the exception itself goes to the log.</summary>
+    public void ShowError(Exception exception)
+    {
+        AppLog.Failure("shown to the user", exception);
+        SetMessage(_loc.ToLocalizedText(exception));
+    }
 
     public void Clear() => SetMessage(null);
 
@@ -78,6 +83,10 @@ public sealed class PageFeedback : ObservableObject
             {
                 Clear();
             }
+        }
+        catch (OperationCanceledException)
+        {
+            Clear(); // the user backed out, or the app is closing
         }
         catch (Exception ex)
         {

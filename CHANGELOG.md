@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A button slot holding `00 00 00 00` no longer crashes the Buttons page.
+- Leaving demo mode restores 0-TX if it was on before. It used to come back in
+  normal mode and start sending to the mouse. Ending the demo without a mouse
+  attached is no longer reported as an error.
+- Factory reset in Settings is limited to Verified mice, as the v2.0.0 notes
+  already said.
+- A mode change that cannot be saved is reported, but no longer leaves the
+  mouse locked.
+- A tray or window setting that could not be saved goes back to its old value.
+- Tray menu failures are shown as a notification; toggling sign-in start used
+  to fail silently.
+- Declining the updater's elevation prompt is not an error, and the mouse is
+  taken back at once.
+- A damaged `presets.json` is named in the message and never overwritten.
+  Out-of-range button bytes and unknown debounce encodings are refused instead
+  of being converted to something else.
+- A wall-clock correction can no longer stall the battery polling.
+- Sensor writes keep the undecoded bits of the correction flags.
+- The notification reader stops before its handle closes, and an unexpected
+  error in it no longer ends the app.
+
+### Changed
+
+- Failures the app recovers from are written to `app.log` (256 KB, one older
+  file). A repeated message is written once per ten minutes.
+- Settings shows one button for the official software; the two before did the
+  same thing.
+- `Protocol.cs` is split into the codec, the settings types, and the error type.
+
 ## v2.0.1 — 2026-12-19
 
 ### Fixed

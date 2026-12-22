@@ -25,8 +25,8 @@ public enum DeviceError
 /// <see cref="Error"/> in the localization catalogs; <see cref="Detail"/> is a
 /// language-neutral technical suffix (status codes, ranges, model names).
 /// </summary>
-public class DeviceException(DeviceError error, string? detail = null)
-    : Exception(detail is null ? $"Device error: {error}" : $"Device error: {error} ({detail})")
+public class DeviceException(DeviceError error, string? detail = null, Exception? innerException = null)
+    : Exception(detail is null ? $"Device error: {error}" : $"Device error: {error} ({detail})", innerException)
 {
     public DeviceError Error { get; } = error;
 

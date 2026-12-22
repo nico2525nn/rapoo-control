@@ -20,9 +20,7 @@ public static class Localize
         Content,
         Header,
         Description,
-        Placeholder,
         AutomationName,
-        ToolTip,
         OnContent,
         OffContent,
     }
@@ -37,9 +35,7 @@ public static class Localize
     public static readonly DependencyProperty ContentKeyProperty = Register("ContentKey", Target.Content);
     public static readonly DependencyProperty HeaderKeyProperty = Register("HeaderKey", Target.Header);
     public static readonly DependencyProperty DescriptionKeyProperty = Register("DescriptionKey", Target.Description);
-    public static readonly DependencyProperty PlaceholderKeyProperty = Register("PlaceholderKey", Target.Placeholder);
     public static readonly DependencyProperty AutomationNameKeyProperty = Register("AutomationNameKey", Target.AutomationName);
-    public static readonly DependencyProperty ToolTipKeyProperty = Register("ToolTipKey", Target.ToolTip);
     public static readonly DependencyProperty OnContentKeyProperty = Register("OnContentKey", Target.OnContent);
     public static readonly DependencyProperty OffContentKeyProperty = Register("OffContentKey", Target.OffContent);
 
@@ -58,12 +54,8 @@ public static class Localize
     public static void SetHeaderKey(DependencyObject element, StringKey value) => element.SetValue(HeaderKeyProperty, value);
     public static StringKey GetDescriptionKey(DependencyObject element) => Get(element, DescriptionKeyProperty);
     public static void SetDescriptionKey(DependencyObject element, StringKey value) => element.SetValue(DescriptionKeyProperty, value);
-    public static StringKey GetPlaceholderKey(DependencyObject element) => Get(element, PlaceholderKeyProperty);
-    public static void SetPlaceholderKey(DependencyObject element, StringKey value) => element.SetValue(PlaceholderKeyProperty, value);
     public static StringKey GetAutomationNameKey(DependencyObject element) => Get(element, AutomationNameKeyProperty);
     public static void SetAutomationNameKey(DependencyObject element, StringKey value) => element.SetValue(AutomationNameKeyProperty, value);
-    public static StringKey GetToolTipKey(DependencyObject element) => Get(element, ToolTipKeyProperty);
-    public static void SetToolTipKey(DependencyObject element, StringKey value) => element.SetValue(ToolTipKeyProperty, value);
     public static StringKey GetOnContentKey(DependencyObject element) => Get(element, OnContentKeyProperty);
     public static void SetOnContentKey(DependencyObject element, StringKey value) => element.SetValue(OnContentKeyProperty, value);
     public static StringKey GetOffContentKey(DependencyObject element) => Get(element, OffContentKeyProperty);
@@ -135,9 +127,7 @@ public static class Localize
             Target.Content => ApplyContent(element, text),
             Target.Header => ApplyHeader(element, text),
             Target.Description => ApplyDescription(element, text),
-            Target.Placeholder => ApplyPlaceholder(element, text),
             Target.AutomationName => ApplyAutomationName(element, text),
-            Target.ToolTip => ApplyToolTip(element, key, text),
             Target.OnContent => ApplyOnContent(element, text),
             Target.OffContent => ApplyOffContent(element, text),
             _ => false,
@@ -183,25 +173,9 @@ public static class Localize
         return true;
     }
 
-    private static bool ApplyPlaceholder(DependencyObject element, string text)
-    {
-        switch (element)
-        {
-            case TextBox textBox: textBox.PlaceholderText = text; return true;
-            case ComboBox comboBox: comboBox.PlaceholderText = text; return true;
-            default: return false;
-        }
-    }
-
     private static bool ApplyAutomationName(DependencyObject element, string text)
     {
         AutomationProperties.SetName(element, text);
-        return true;
-    }
-
-    private static bool ApplyToolTip(DependencyObject element, StringKey key, string text)
-    {
-        ToolTipService.SetToolTip(element, key == StringKey.None ? null : text);
         return true;
     }
 

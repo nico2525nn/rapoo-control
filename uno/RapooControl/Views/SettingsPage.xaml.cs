@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -25,7 +24,6 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
 
     public bool CanReload => !Feedback.IsBusy && ViewModel.CanConfigureDevice;
     public bool CanApply => false;
-
     public bool HasApply => false;
     public event EventHandler? ActionsChanged;
 
@@ -41,16 +39,13 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             }
         };
         LanguageCombo.SelectedIndex = LocalizationService.Instance.IsJapanese ? 1 : 0;
-        LanguageCombo.DropDownClosed += LanguageCombo_DropDownClosed;
         LocalizationService.Instance.LanguageChanged += (_, _) =>
         {
             UpdateControls();
             RefreshUdevFeedback();
         };
         _languageReady = true;
-        DesktopPreferences.Current.Load();
-        ApplyPreferencesToControls();
-        DesktopPreferences.Current.Changed += OnPreferencesChanged;
+        DesktopPreferences.Current.Changed += (_, _) => ApplyPreferencesToControls();
     }
 
     private void ApplyPreferencesToControls()
@@ -61,8 +56,6 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         StartHiddenSwitch.IsOn = DesktopPreferences.Current.StartHidden;
         _trayPrefsReady = true;
     }
-
-    private void OnPreferencesChanged(object? sender, EventArgs e) => ApplyPreferencesToControls();
 
     private async void Page_Loaded(object sender, RoutedEventArgs e)
     {
@@ -78,15 +71,14 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             ? Visibility.Visible
             : Visibility.Collapsed;
         LanguageCombo.SelectedIndex = LocalizationService.Instance.IsJapanese ? 1 : 0;
-        DesktopPreferences.Current.Load();
-        ApplyPreferencesToControls();
-        ViewModel.PropertyChanged += DeviceStatusChanged;
+        DesktopPreferences.Current.Load(); // raises Changed, which fills the switches
+        ViewModel.StatusChanged += DeviceStatusChanged;
         UdevCommandBox.Text = UdevInstallCommand;
         UdevCard.Visibility = OperatingSystem.IsLinux() ? Visibility.Visible : Visibility.Collapsed;
         UpdateControls();
     }
 
-    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.PropertyChanged -= DeviceStatusChanged;
+    private void Page_Unloaded(object sender, RoutedEventArgs e) => ViewModel.StatusChanged -= DeviceStatusChanged;
 
     private void CopyUdev_Click(object sender, RoutedEventArgs e)
     {
@@ -112,52 +104,25 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             ? LocalizationService.Instance.Get(StringKey.UdevCommandCopied)
             : UdevCommandBox.Text;
 
-    private void CloseToTray_Toggled(object sender, RoutedEventArgs e)
+    private void CloseToTray_Toggled(object sender, RoutedEventArgs e) =>
+        SavePreference(DesktopPreferences.Current.SetCloseToTray, CloseToTraySwitch, StringKey.TraySettingSaveFailed);
+
+    private void AutoStart_Toggled(object sender, RoutedEventArgs e) =>
+        SavePreference(DesktopPreferences.Current.SetAutoStart, AutoStartSwitch, StringKey.StartupSettingSaveFailed);
+
+    private void StartHidden_Toggled(object sender, RoutedEventArgs e) =>
+        SavePreference(DesktopPreferences.Current.SetStartHidden, StartHiddenSwitch, StringKey.StartupSettingSaveFailed);
+
+    /// <summary>After a failure the preferences are read back, which also puts the switch back.</summary>
+    private void SavePreference(Func<bool, bool> save, ToggleSwitch toggle, StringKey failure)
     {
-        if (!_trayPrefsReady)
+        if (_trayPrefsReady && !save(toggle.IsOn))
         {
-            return;
-        }
-        if (!DesktopPreferences.Current.SetCloseToTray(CloseToTraySwitch.IsOn))
-        {
-            ApplyPreferencesToControls();
-            Feedback.Show(StringKey.TraySettingSaveFailed);
+            Feedback.Show(failure);
         }
     }
 
-    private void AutoStart_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_trayPrefsReady)
-        {
-            return;
-        }
-        if (!DesktopPreferences.Current.SetAutoStart(AutoStartSwitch.IsOn))
-        {
-            ApplyPreferencesToControls();
-            Feedback.Show(StringKey.StartupSettingSaveFailed);
-        }
-    }
-
-    private void StartHidden_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (!_trayPrefsReady)
-        {
-            return;
-        }
-        if (!DesktopPreferences.Current.SetStartHidden(StartHiddenSwitch.IsOn))
-        {
-            ApplyPreferencesToControls();
-            Feedback.Show(StringKey.StartupSettingSaveFailed);
-        }
-    }
-
-    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        ApplyLanguageSelection();
-
-    private void LanguageCombo_DropDownClosed(object? sender, object e) =>
-        ApplyLanguageSelection();
-
-    private void ApplyLanguageSelection()
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_languageReady || LanguageCombo.SelectedItem is not ComboBoxItem { Tag: string tag } ||
             !AppLanguageExtensions.TryParse(tag, out var language))
@@ -186,7 +151,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
             : StringKey.LanguageChangedToEnglish);
     }
 
-    private void DeviceStatusChanged(object? sender, PropertyChangedEventArgs e) => UpdateControls();
+    private void DeviceStatusChanged(object? sender, EventArgs e) => UpdateControls();
 
     public Task ReloadAsync() => CanReload
         ? Feedback.RunAsync(ViewModel.Device.ReadAsync, StringKey.Reloaded)
@@ -208,11 +173,9 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         await Feedback.RunAsync(() => ViewModel.Device.SetDemoAsync(enable), enable ? StringKey.DemoModeStarted : StringKey.DemoModeEnded);
     }
 
-    private void OpenUpdater_Click(object sender, RoutedEventArgs e) => BrowseUpdater_Click(sender, e);
-
     private async void FactoryReset_Click(object sender, RoutedEventArgs e)
     {
-        if (!ViewModel.CanConfigureDevice)
+        if (!ViewModel.CanFactoryReset)
         {
             return;
         }
@@ -229,7 +192,7 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         };
         var generation = ViewModel.DeviceGeneration;
         if (await confirmation.ShowAsync() != ContentDialogResult.Primary ||
-            !ViewModel.CanConfigureDevice)
+            !ViewModel.CanFactoryReset)
         {
             return;
         }
@@ -248,12 +211,10 @@ public sealed partial class SettingsPage : Page, IConfigPageActions
         ModeButton.Content = loc.Get(ViewModel.IsPassive ? StringKey.ReturnToNormal : StringKey.SwitchToPassive);
         DemoButton.IsEnabled = idle;
         DemoButton.Content = loc.Get(ViewModel.IsDemoMode ? StringKey.Stop : StringKey.Start);
-        UpdaterButton.IsEnabled = BrowseButton.IsEnabled = idle;
-        ResetButton.IsEnabled = idle && ViewModel.CanConfigureDevice;
+        UpdaterButton.IsEnabled = idle;
+        ResetButton.IsEnabled = idle && ViewModel.CanFactoryReset;
         MouseFirmware.Text = ViewModel.FirmwareText;
         DongleFirmware.Text = ViewModel.DongleFirmwareText;
-        DeviceNotice.Text = ViewModel.ConnectionMessage;
-        DeviceNotice.Visibility = DeviceNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ActionsChanged?.Invoke(this, EventArgs.Empty);
     }
 }

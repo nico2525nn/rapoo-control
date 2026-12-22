@@ -9,10 +9,10 @@ public sealed class MainViewModel : ObservableObject
 {
     private static readonly string[] StatusProperties =
     [
-        nameof(DeviceName), nameof(FirmwareText), nameof(BatteryPercent), nameof(IsCharging), nameof(IsDeviceConnected),
+        nameof(DeviceName), nameof(FirmwareText), nameof(DongleFirmwareText), nameof(BatteryPercent), nameof(IsCharging), nameof(IsDeviceConnected),
         nameof(HasBattery), nameof(IsSleeping), nameof(Mode), nameof(BatteryText), nameof(TrayTooltip),
-        nameof(ConnectionMessage), nameof(HasConnectionMessage), nameof(SettingsNotice), nameof(DpiNotice),
-        nameof(HasDpiNotice), nameof(IsDemoMode), nameof(IsPassive), nameof(CanConfigureDevice), nameof(DeviceGeneration),
+        nameof(ConnectionMessage), nameof(HasConnectionMessage), nameof(SettingsNotice),
+        nameof(HasSettingsNotice), nameof(IsDemoMode), nameof(IsPassive), nameof(CanConfigureDevice), nameof(CanFactoryReset), nameof(DeviceGeneration),
         nameof(LinkText), nameof(SupportText), nameof(IsExperimental), nameof(ExperimentalMessage), nameof(HasMouse),
     ];
 
@@ -29,6 +29,9 @@ public sealed class MainViewModel : ObservableObject
         device.StateChanged += state => _post(() => Apply(state));
         _loc.LanguageChanged += (_, _) => RefreshLocalization();
     }
+
+    /// <summary>Raised once after all status properties changed (state or language), for listeners that redraw as a whole.</summary>
+    public event EventHandler? StatusChanged;
 
     public DeviceService Device { get; }
 
@@ -103,6 +106,9 @@ public sealed class MainViewModel : ObservableObject
 
     public bool CanConfigureDevice => Connected is { Asleep: false, Battery: not null } && !IsPassive;
 
+    /// <summary>The reset command was only ever tried on a verified mouse, and it cannot be read back or undone.</summary>
+    public bool CanFactoryReset => CanConfigureDevice && AttachedModel?.Support == Support.Verified;
+
     public string BatteryText => Connected?.Battery is not { } battery
         ? _loc.Get(StringKey.BatteryUnavailable)
         : _loc.Format(battery.Charging ? StringKey.BatteryCharging : StringKey.BatteryPercent, battery.Percent);
@@ -125,37 +131,22 @@ public sealed class MainViewModel : ObservableObject
 
     public string SettingsNotice => IsPassive ? _loc.DeviceErrorText(DeviceError.Locked) : ConnectionMessage;
 
-    public string DpiNotice => SettingsNotice;
-
-    public bool HasDpiNotice => DpiNotice.Length > 0;
+    public bool HasSettingsNotice => SettingsNotice.Length > 0;
 
     public bool HasError => _error is not null;
 
     public string ErrorMessage => _error is { } error ? _loc.Render(error) : string.Empty;
 
-    /// <summary>Tray "refresh": a fresh read, errors surface in the header.</summary>
-    public async Task RefreshAsync()
-    {
-        try
-        {
-            await Device.ReadAsync();
-            ClearError();
-        }
-        catch (Exception ex)
-        {
-            SetError(ex);
-        }
-    }
-
     public void RefreshLocalization()
     {
-        Array.ForEach(StatusProperties, OnPropertyChanged);
         OnPropertyChanged(nameof(ErrorMessage));
         Dpi.RefreshLocalization();
+        NotifyStatus();
     }
 
     public void SetError(Exception exception)
     {
+        AppLog.Failure("shown to the user", exception);
         _error = _loc.ToLocalizedText(exception);
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(ErrorMessage));
@@ -179,7 +170,13 @@ public sealed class MainViewModel : ObservableObject
         {
             ClearError();
         }
-        Array.ForEach(StatusProperties, OnPropertyChanged);
         Dpi.ShellChanged(deviceChanged: generation != DeviceGeneration);
+        NotifyStatus();
+    }
+
+    private void NotifyStatus()
+    {
+        Array.ForEach(StatusProperties, OnPropertyChanged);
+        StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 }

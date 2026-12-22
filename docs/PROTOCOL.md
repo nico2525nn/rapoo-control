@@ -67,7 +67,7 @@ Crucially, the `COL04` (`Usage == 0x000E`) firmware processes `0xBA` commands on
      - On Windows, `hidclass.sys` copies the firmware's raw USB report payload directly starting at `buf[0]` (`[status, b1, b2, ...]`, e.g. `01 01 1e ...` for 30% battery).
      - On Linux, `usbhid` preserves `buf[0] == 0xBA` and writes the USB payload at `buf[1..]` (`[0xBA, status, b1, b2, ...]`).
      - Stripping a leading `0xBA` byte (`if raw[0] == 0xBA { resp = raw[1:] }`) yields an identical normalized `resp` slice on both Windows and Linux.
-5. **Status & Busy-Polling**:
+4. **Status & Busy-Polling**:
    - `resp[0] == 0x01`: **Success** — payload follows in `resp[1..]`.
    - `resp[0] == 0x02`: **Pending / RF Timeout** — while the 4K dongle is waiting for an RF ACK from the wireless mouse, it initially returns `0x02`. Sleep `2 ms` and repeat `GET_INPUT_REPORT` (up to ~80–250 polls = `160–500 ms`). If it remains `0x02`, the wireless mouse is **asleep or powered off** while the 4K dongle remains plugged in.
    - Any other value: Transport/protocol error.

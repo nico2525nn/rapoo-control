@@ -10,6 +10,9 @@ Views / ViewModels  ──►  DeviceService  ──►  MouseClient  ──► 
                          (one thread)        (protocol)        WindowsHid | LinuxHid | VirtualMouse
 ```
 
+- `Device/Model.cs`, `Catalog.g.cs` — which mice exist, their limits, and how
+  far each one is trusted. `Settings.cs` holds the decoded settings types and
+  `DeviceError.cs` the failure type.
 - `Device/Protocol.cs` — pure frame builders and decoders. Settings are one
   image of 0x0880..0x08DF; button actions are their four raw bytes, so a
   macro the official tool wrote survives unless the user changes that slot.
@@ -22,10 +25,14 @@ Views / ViewModels  ──►  DeviceService  ──►  MouseClient  ──► 
   there, so nothing interleaves. A write names the `Snapshot.Generation` it
   was prepared against and is refused after a reconnect; afterwards only the
   touched region is re-read and compared with the request.
-- `Connection` is a closed union: `Searching(error)`, `Updating`, or
-  `Connected(...)`. Errors are one `DeviceError` enum.
+- Notifications are read by one more thread inside `MouseClient`. It only posts
+  to the device thread, and it is stopped before its handle is closed.
+- Timers use the monotonic clock; a wall-clock correction does not affect them.
+- `Connection` is a closed union: `Searching(error)`, `Updating`,
+  `Unsupported(model)`, or `Connected(...)`. Errors are one `DeviceError` enum.
 - 0-TX (`PollingMode.Passive`) opens only the notification collection; the
-  command handle does not exist, so nothing can be sent.
+  command handle does not exist, so nothing can be sent. Demo mode suspends it
+  and restores it when the demo ends.
 - UI text is keyed, never literal: XAML uses `Localize.*Key` attached
   properties and code uses `StringKey` values rendered from the English and
   Japanese catalogs in `Localization/`. Device failures carry a `DeviceError`
@@ -33,6 +40,8 @@ Views / ViewModels  ──►  DeviceService  ──►  MouseClient  ──► 
   and unknown exceptions become a generic catalog message. The tests assert
   both catalogs cover every key with matching placeholders and scan the
   source for unkeyed user-visible text.
+- Nothing is swallowed silently. A failure the app survives goes to
+  `Services/AppLog.cs`; one the user caused or can fix is also shown.
 
 ## Persistent state
 
@@ -42,7 +51,10 @@ Views / ViewModels  ──►  DeviceService  ──►  MouseClient  ──► 
 - `%LocalAppData%\rapoo-vt9pro-4k` / `~/.local/share/rapoo-vt9pro-4k`: window
   and tray preferences, single-instance lock, and the saved UI language
   (`winui-prefs.json`; it wins over `RAPOO_LANG`, which only seeds a fresh
-  profile).
+  profile), and `app.log` (256 KB, one older file; a repeated message is
+  written once per ten minutes).
+- Settings files are replaced atomically (`Services/AtomicFile.cs`). A
+  `presets.json` that does not parse is reported and never overwritten.
 - `RAPOO_DATA_DIR` redirects both for tests and release gates.
 
 ## Release checks

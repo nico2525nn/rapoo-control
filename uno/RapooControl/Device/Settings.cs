@@ -117,7 +117,6 @@ public sealed record Snapshot(
     SensorConfig Sensor,
     IReadOnlyList<ButtonMapping> Buttons);
 
-/// <summary>What a write should change; null fields are left alone.</summary>
 /// <summary>
 /// What a write should change; null fields are left alone. With <paramref name="SensorBasis"/> only the sensor
 /// fields that differ from it are sent, so values changed elsewhere since the page loaded are kept.
@@ -131,8 +130,11 @@ public sealed record Changes(
 {
     public bool TouchesSettings => PollingRateHz is not null || Dpi is not null || Sensor is not null;
 
-    /// <summary>Throws before any I/O so an invalid request is never half applied.</summary>
-    public void Validate(Model model, Opcodes ops)
+    /// <summary>
+    /// Throws before any I/O so an invalid request is never half applied. Sensor values are checked by
+    /// <see cref="Protocol.EncodeSettings"/>, which knows which of them change, still before the first write.
+    /// </summary>
+    public void Validate(Model model)
     {
         if (PollingRateHz is { } hz && (hz > model.MaxRateHz || Protocol.EncodePollingRate(hz) == 0))
         {

@@ -112,7 +112,8 @@ public sealed partial class LocalizationService
                 return false;
             }
             using var document = JsonDocument.Parse(File.ReadAllText(_prefsPath));
-            return document.RootElement.TryGetProperty("language", out var value) &&
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                   document.RootElement.TryGetProperty("language", out var value) &&
                    value.ValueKind == JsonValueKind.String &&
                    AppLanguageExtensions.TryParse(value.GetString(), out language);
         }
@@ -127,11 +128,6 @@ public sealed partial class LocalizationService
     {
         try
         {
-            var directory = Path.GetDirectoryName(_prefsPath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
             var root = new JsonObject();
             try
             {
@@ -145,9 +141,7 @@ public sealed partial class LocalizationService
                 AppLog.Warn($"read {_prefsPath}; replacing it", ex); // a malformed file is replaced with a valid one below
             }
             root["language"] = language.Code();
-            var temporary = _prefsPath + ".tmp";
-            File.WriteAllText(temporary, root.ToJsonString(JsonOptions));
-            File.Move(temporary, _prefsPath, overwrite: true);
+            AtomicFile.WriteAllText(_prefsPath, root.ToJsonString(JsonOptions));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -239,7 +233,8 @@ public sealed partial class LocalizationService
         "unknown" => Format(
             StringKey.CustomAction,
             $"{action.B0:X2}", $"{action.B1:X2}", $"{action.B2:X2}", $"{action.B3:X2}"),
-        _ => Get(action.Fixed!.LabelKey),
+        // By type, not by bytes: an all-zero slot is also "disabled" but matches no catalog entry.
+        var type => Get(Protocol.Actions.First(known => known.Type == type).LabelKey),
     };
 
     [GeneratedRegex(@"\{(\d+)(?:,[^}:]+)?(?::[^}]+)?\}")]

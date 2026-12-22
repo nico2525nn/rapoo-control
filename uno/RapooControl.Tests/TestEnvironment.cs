@@ -38,6 +38,18 @@ public sealed class AppLogTests
     }
 
     [Test]
+    public void ARepeatedFailureIsWrittenOnce()
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            AppLog.Warn("probe", new IOException("same every five seconds", new InvalidOperationException("root cause")));
+        }
+        var lines = File.ReadAllLines(AppLog.FilePath).Where(line => line.Contains("same every five seconds", StringComparison.Ordinal)).ToArray();
+        Assert.That(lines, Has.Length.EqualTo(1));
+        Assert.That(lines[0], Does.EndWith("<- InvalidOperationException: root cause"));
+    }
+
+    [Test]
     public void TheLogRotatesInsteadOfGrowing()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(AppLog.FilePath)!);

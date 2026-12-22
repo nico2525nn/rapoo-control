@@ -2,6 +2,7 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
 using H.NotifyIcon;
+using H.NotifyIcon.Core;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -19,23 +20,18 @@ public sealed partial class DesktopIntegration : IDisposable
 {
     public static DesktopIntegration Current { get; } = new();
 
+    /// <summary>A tray menu item with what it shows; texts and check marks are refreshed together.</summary>
+    private sealed record MenuEntry(MenuFlyoutItem Item, Func<string> Text, Func<bool>? IsChecked);
+
+    private readonly List<MenuEntry> _entries = [];
     private Window? _window;
     private DispatcherQueue? _dispatcher;
     private MainViewModel? _viewModel;
     private TaskbarIcon? _tray;
-    private MenuFlyoutItem? _batteryItem;
-    private MenuFlyoutItem? _openItem;
-    private MenuFlyoutItem? _reloadItem;
-    private MenuFlyoutItem? _quitItem;
-    private ToggleMenuFlyoutItem? _normalItem;
-    private ToggleMenuFlyoutItem? _lowItem;
-    private ToggleMenuFlyoutItem? _passiveItem;
-    private ToggleMenuFlyoutItem? _demoItem;
-    private ToggleMenuFlyoutItem? _autoStartItem;
-    private bool _quitting;
     private bool _shutdown;
     private bool _trayHintShown;
-    private TrayIconSpec? _lastSpec;
+    private Icon? _icon;
+    private (int Size, TrayIconSpec Spec)? _drawn;
 
     public bool IsTrayReady => _tray?.IsCreated == true;
 
@@ -44,86 +40,16 @@ public sealed partial class DesktopIntegration : IDisposable
         _window = window;
         _dispatcher = window.DispatcherQueue;
         _viewModel = viewModel;
-
-        var loc = LocalizationService.Instance;
-        var menu = new MenuFlyout();
-        _batteryItem = new MenuFlyoutItem { IsEnabled = false, Text = loc.Get(StringKey.Battery) };
-        menu.Items.Add(_batteryItem);
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        _openItem = new MenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.OpenRapooControl),
-            Command = new RelayCommand(ShowWindow),
-        };
-        _reloadItem = new MenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.Reload),
-            Command = new RelayCommand(() => _ = _viewModel.RefreshAsync()),
-        };
-        menu.Items.Add(_openItem);
-        menu.Items.Add(_reloadItem);
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        _normalItem = new ToggleMenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.NormalMode),
-            Command = new RelayCommand(() => _ = SetModeAsync(PollingMode.Normal)),
-        };
-        _lowItem = new ToggleMenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.LowFrequencyMode),
-            Command = new RelayCommand(() => _ = SetModeAsync(PollingMode.LowFrequency)),
-        };
-        _passiveItem = new ToggleMenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.PassiveMode),
-            Command = new RelayCommand(() => _ = SetModeAsync(PollingMode.Passive)),
-        };
-        _demoItem = new ToggleMenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.DemoMode),
-            Command = new RelayCommand(() => _ = ToggleDemoAsync()),
-        };
-        menu.Items.Add(_normalItem);
-        menu.Items.Add(_lowItem);
-        menu.Items.Add(_passiveItem);
-        menu.Items.Add(_demoItem);
-        menu.Items.Add(new MenuFlyoutSeparator());
-
-        _autoStartItem = new ToggleMenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.StartWithWindows),
-            Command = new RelayCommand(() =>
-            {
-                if (Environment.GetEnvironmentVariable("RAPOO_SMOKE") == "1")
-                {
-                    return;
-                }
-                var next = !DesktopPreferences.Current.AutoStart;
-                DesktopPreferences.Current.SetAutoStart(next);
-                UpdateTray(force: true);
-            }),
-        };
-        _quitItem = new MenuFlyoutItem
-        {
-            Text = loc.Get(StringKey.Quit),
-            Command = new RelayCommand(Quit),
-        };
-        menu.Items.Add(_autoStartItem);
-        menu.Items.Add(_quitItem);
-
         try
         {
             _tray = new TaskbarIcon
             {
-                ToolTipText = "Rapoo VT9 Pro 4K",
-                ContextFlyout = menu,
+                ContextFlyout = BuildMenu(viewModel),
                 ContextMenuMode = ContextMenuMode.PopupMenu,
                 NoLeftClickDelay = true,
                 LeftClickCommand = new RelayCommand(ShowWindow),
             };
-            UpdateTray(force: true);
+            UpdateTray();
             _tray.ForceCreate(enablesEfficiencyMode: false);
         }
         catch (Exception ex)
@@ -131,25 +57,52 @@ public sealed partial class DesktopIntegration : IDisposable
             // Explorer may reject registration during startup. Keep the app
             // usable: the window is shown and close-to-tray stays disabled.
             AppLog.Error("create tray", ex);
-            try
-            {
-                _tray?.Dispose();
-            }
-            catch (Exception disposeEx) when (disposeEx is COMException or InvalidOperationException or ObjectDisposedException)
-            {
-                AppLog.Warn("dispose half-created tray", disposeEx);
-            }
-            _tray = null;
+            DisposeTray();
         }
 
-        viewModel.PropertyChanged += OnViewModelChanged;
-        DesktopPreferences.Current.Changed += OnPreferencesChanged;
-        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+        viewModel.StatusChanged += OnStatusChanged;
+        DesktopPreferences.Current.Changed += OnStatusChanged;
         window.AppWindow.Closing += OnClosing;
-        if (Environment.GetEnvironmentVariable("RAPOO_SMOKE") != "1")
+        if (!App.IsSmokeCheck)
         {
             _ = PromoteAsync();
         }
+    }
+
+    private MenuFlyout BuildMenu(MainViewModel viewModel)
+    {
+        var loc = LocalizationService.Instance;
+        var preferences = DesktopPreferences.Current;
+        var menu = new MenuFlyout();
+
+        MenuFlyoutItem Add(MenuFlyoutItem item, Func<string> text, Func<bool>? isChecked = null)
+        {
+            _entries.Add(new MenuEntry(item, text, isChecked));
+            menu.Items.Add(item);
+            return item;
+        }
+        void Command(StringKey text, Action action) =>
+            Add(new MenuFlyoutItem(), () => loc.Get(text)).Command = new RelayCommand(action);
+        void Toggle(StringKey text, Func<bool> isChecked, Func<Task> action) =>
+            Add(new ToggleMenuFlyoutItem(), () => loc.Get(text), isChecked).Command = new RelayCommand(() => _ = RunAsync(action));
+        void Mode(StringKey text, PollingMode mode) =>
+            Toggle(text, () => viewModel.Mode == mode, () => viewModel.Device.SetModeAsync(mode));
+
+        Add(new MenuFlyoutItem { IsEnabled = false }, () => loc.Format(StringKey.TrayBattery, viewModel.BatteryText));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Command(StringKey.OpenRapooControl, ShowWindow);
+        Command(StringKey.Reload, () => _ = RunAsync(() => viewModel.Device.ReadAsync()));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Mode(StringKey.NormalMode, PollingMode.Normal);
+        Mode(StringKey.LowFrequencyMode, PollingMode.LowFrequency);
+        Mode(StringKey.PassiveMode, PollingMode.Passive);
+        Toggle(StringKey.DemoMode, () => viewModel.IsDemoMode, () => viewModel.Device.SetDemoAsync(!viewModel.IsDemoMode));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Toggle(StringKey.StartWithWindows, () => preferences.AutoStart, () => preferences.SetAutoStart(!preferences.AutoStart)
+            ? Task.CompletedTask
+            : throw new LocalizedException(StringKey.StartupSettingSaveFailed));
+        Command(StringKey.Quit, Quit);
+        return menu;
     }
 
     public void HideWindow()
@@ -208,56 +161,38 @@ public sealed partial class DesktopIntegration : IDisposable
             return;
         }
         _shutdown = true;
-        _quitting = true;
         if (_viewModel is not null)
         {
-            _viewModel.PropertyChanged -= OnViewModelChanged;
+            _viewModel.StatusChanged -= OnStatusChanged;
         }
-        DesktopPreferences.Current.Changed -= OnPreferencesChanged;
-        LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+        DesktopPreferences.Current.Changed -= OnStatusChanged;
 
-        var onUiThread = _dispatcher?.HasThreadAccess == true;
-        if (onUiThread && _window is not null)
+        // On the ProcessExit thread the OS reclaims the icon; touching the
+        // WinRT window/dispatcher there can throw RPC_E_WRONG_THREAD.
+        if (_dispatcher?.HasThreadAccess == true)
         {
-            try
-            {
-                _window.AppWindow.Closing -= OnClosing;
-            }
-            catch (Exception ex)
-            {
-                AppLog.Warn("detach closing", ex);
-            }
+            DisposeTray();
         }
-
-        var tray = _tray;
         _tray = null;
-        _lastSpec = null;
-        if (tray is not null)
-        {
-            if (onUiThread)
-            {
-                try
-                {
-                    tray.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    AppLog.Warn("tray dispose", ex);
-                }
-            }
-            // On the ProcessExit thread the OS reclaims the icon; touching the
-            // WinRT window/dispatcher there can throw RPC_E_WRONG_THREAD.
-        }
     }
 
-    private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
-        RunOnUiThread(() => UpdateTray());
+    private void DisposeTray()
+    {
+        try
+        {
+            _tray?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("dispose tray", ex);
+        }
+        _tray = null;
+        _icon?.Dispose();
+        _icon = null;
+        _drawn = null;
+    }
 
-    private void OnPreferencesChanged(object? sender, EventArgs e) =>
-        RunOnUiThread(() => UpdateTray(force: true));
-
-    private void OnLanguageChanged(object? sender, EventArgs e) =>
-        RunOnUiThread(() => UpdateTray(force: true));
+    private void OnStatusChanged(object? sender, EventArgs e) => RunOnUiThread(UpdateTray);
 
     private void RunOnUiThread(Action action)
     {
@@ -271,7 +206,7 @@ public sealed partial class DesktopIntegration : IDisposable
 
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_quitting || !DesktopPreferences.Current.CloseToTray || !IsTrayReady)
+        if (_shutdown || !DesktopPreferences.Current.CloseToTray || !IsTrayReady)
         {
             // Normal close: release the tray while the UI dispatcher is alive.
             Shutdown();
@@ -297,12 +232,14 @@ public sealed partial class DesktopIntegration : IDisposable
         }
 
         _trayHintShown = true;
+        Notify(LocalizationService.Instance.Get(StringKey.TrayHint), NotificationIcon.Info);
+    }
+
+    private void Notify(string text, NotificationIcon icon)
+    {
         try
         {
-            _tray?.ShowNotification(
-                "Rapoo Control",
-                LocalizationService.Instance.Get(StringKey.TrayHint),
-                H.NotifyIcon.Core.NotificationIcon.Info);
+            _tray?.ShowNotification("Rapoo Control", text, icon);
         }
         catch (Exception ex)
         {
@@ -312,120 +249,93 @@ public sealed partial class DesktopIntegration : IDisposable
 
     private void Quit()
     {
-        _quitting = true;
-        var tray = _tray;
-        _tray = null;
-        _lastSpec = null;
-        try
-        {
-            tray?.Dispose();
-        }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException)
-        {
-            AppLog.Warn("dispose tray on quit", ex);
-        }
+        Shutdown(); // first, so closing the window is not turned into hiding it
         _window?.Close();
     }
 
-    private void UpdateTray(bool force = false)
+    private void UpdateTray()
     {
         if (_tray is null || _viewModel is null)
         {
             return;
         }
 
-        var spec = new TrayIconSpec(
-            Connected: _viewModel.IsDeviceConnected,
-            HasBattery: _viewModel.HasBattery,
-            Percentage: _viewModel.BatteryPercent,
-            Charging: _viewModel.IsCharging,
-            Sleeping: _viewModel.IsSleeping);
         try
         {
-            if (force || spec != _lastSpec)
-            {
-                _tray.Icon = TrayIconRenderer.Render(spec);
-                _lastSpec = spec;
-            }
+            DrawIcon(_tray, new TrayIconSpec(
+                Connected: _viewModel.IsDeviceConnected,
+                HasBattery: _viewModel.HasBattery,
+                Percentage: _viewModel.BatteryPercent,
+                Charging: _viewModel.IsCharging,
+                Sleeping: _viewModel.IsSleeping));
             var tooltip = _viewModel.TrayTooltip;
             _tray.ToolTipText = tooltip.Length > 63 ? tooltip[..60] + "..." : tooltip;
         }
         catch (Exception ex)
         {
             // A dispatched callback must never take the UI down; the next
-            // successful update retries because _lastSpec was not advanced.
+            // successful update retries because _drawn was not advanced.
             AppLog.Warn("tray update", ex);
+        }
+        RefreshMenu();
+    }
+
+    private void DrawIcon(TaskbarIcon tray, TrayIconSpec spec)
+    {
+        var wanted = (TrayIconRenderer.GetTraySize(), spec); // the size follows the taskbar's scale
+        if (wanted == _drawn)
+        {
             return;
         }
+        var icon = TrayIconRenderer.Render(wanted.Item1, spec);
+        tray.Icon = icon;
+        _icon?.Dispose(); // the shell keeps its own copy of the handle it was given
+        _icon = icon;
+        _drawn = wanted;
+    }
 
-        var loc = LocalizationService.Instance;
-        if (_batteryItem is not null)
+    private void RefreshMenu()
+    {
+        foreach (var (item, text, isChecked) in _entries)
         {
-            _batteryItem.Text = loc.Format(StringKey.TrayBattery, _viewModel.BatteryText);
-        }
-        if (_openItem is not null)
-        {
-            _openItem.Text = loc.Get(StringKey.OpenRapooControl);
-        }
-        if (_reloadItem is not null)
-        {
-            _reloadItem.Text = loc.Get(StringKey.Reload);
-        }
-        if (_normalItem is not null)
-        {
-            _normalItem.Text = loc.Get(StringKey.NormalMode);
-            _normalItem.IsChecked = _viewModel.Mode == PollingMode.Normal;
-        }
-        if (_lowItem is not null)
-        {
-            _lowItem.Text = loc.Get(StringKey.LowFrequencyMode);
-            _lowItem.IsChecked = _viewModel.Mode == PollingMode.LowFrequency;
-        }
-        if (_passiveItem is not null)
-        {
-            _passiveItem.Text = loc.Get(StringKey.PassiveMode);
-            _passiveItem.IsChecked = _viewModel.Mode == PollingMode.Passive;
-        }
-        if (_demoItem is not null)
-        {
-            _demoItem.Text = loc.Get(StringKey.DemoMode);
-            _demoItem.IsChecked = _viewModel.IsDemoMode;
-        }
-        if (_autoStartItem is not null)
-        {
-            _autoStartItem.Text = loc.Get(StringKey.StartWithWindows);
-            _autoStartItem.IsChecked = DesktopPreferences.Current.AutoStart;
-        }
-        if (_quitItem is not null)
-        {
-            _quitItem.Text = loc.Get(StringKey.Quit);
+            item.Text = text();
+            if (item is ToggleMenuFlyoutItem toggle && isChecked is not null)
+            {
+                toggle.IsChecked = isChecked();
+            }
         }
     }
 
-    private Task SetModeAsync(PollingMode mode) => RunAsync(vm => vm.Device.SetModeAsync(mode));
-
-    private Task ToggleDemoAsync() => RunAsync(vm => vm.Device.SetDemoAsync(!vm.IsDemoMode));
-
-    private async Task RunAsync(Func<MainViewModel, Task> action)
+    /// <summary>
+    /// Runs a menu action. Its failure is shown as a notification, because the window is usually hidden. The
+    /// menu is refreshed either way: the click already flipped the check mark.
+    /// </summary>
+    private async Task RunAsync(Func<Task> action)
     {
-        if (_viewModel is { } viewModel)
+        try
         {
-            try
-            {
-                await action(viewModel);
-            }
-            catch (Exception ex)
-            {
-                viewModel.SetError(ex);
-            }
+            await action();
+            _viewModel?.ClearError();
         }
-        UpdateTray(force: true);
+        catch (OperationCanceledException)
+        {
+            // The app is closing.
+        }
+        catch (Exception ex)
+        {
+            _viewModel?.SetError(ex);
+            Notify(LocalizationService.Instance.ErrorText(ex), NotificationIcon.Warning);
+        }
+        UpdateTray();
     }
 
     private static async Task PromoteAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(2));
-        _ = TrayVisibility.Promote(Environment.ProcessPath); // logs its own failures
+        if (Environment.ProcessPath is { } path)
+        {
+            TrayVisibility.Promote(path);
+        }
     }
 
     private static void ForceForeground(IntPtr hwnd)
